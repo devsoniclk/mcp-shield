@@ -26,7 +26,7 @@ mcp-shield catches all three by proxying the MCP stdio transport transparently.
 ## Usage
 
 ```bash
-pip install mcp-shield
+pip install "git+https://github.com/devsoniclk/mcp-shield.git"
 
 # wrap any server
 mcp-shield wrap -- npx -y @modelcontextprotocol/server-filesystem
