@@ -6,6 +6,11 @@ import re
 
 from .base import BaseDetector, Detection, DetectionResult, Severity
 
+# "user:password@host" after a URI scheme
+_USERINFO = r"[^\s:@/]+:[^\s@/]+@[^\s/]+"
+
+_PRIVATE_KEY_BEGIN = r"-----BEGIN\s+(?:RSA\s+|EC\s+|DSA\s+|OPENSSH\s+|ENCRYPTED\s+|PGP\s+)?PRIVATE\s+KEY(?:\s+BLOCK)?-----"
+
 # Common secret patterns — ordered by specificity
 _SECRET_PATTERNS: list[tuple[re.Pattern, Severity, str]] = [
     # Cloud provider keys
@@ -26,15 +31,27 @@ _SECRET_PATTERNS: list[tuple[re.Pattern, Severity, str]] = [
     (re.compile(r"(?i)password\s*[:=]\s*\S{8,}"), Severity.HIGH, "Password in plaintext"),
     (re.compile(r"(?i)(api[_\-]?key|apikey)\s*[:=]\s*[A-Za-z0-9\-_]{16,}"), Severity.HIGH, "API key detected"),
     (re.compile(r"(?i)connection[_\-]?string\s*[:=]\s*\S{20,}"), Severity.HIGH, "Database connection string"),
-    # Database URIs with credentials
-    (re.compile(r"postgres(?:ql)?://\S+:\S+@\S+"), Severity.CRITICAL, "PostgreSQL connection URI with credentials"),
-    (re.compile(r"mongodb(?:\+srv)?://\S+:\S+@\S+"), Severity.CRITICAL, "MongoDB connection URI with credentials"),
-    (re.compile(r"mysql://\S+:\S+@\S+"), Severity.CRITICAL, "MySQL connection URI with credentials"),
+    # Database URIs with credentials. The user part stops at the first ":" and
+    # the password at "/" or "@", so a failed match is linear: "\S+:\S+@" let
+    # both parts backtrack over each other, which took quadratic time on a long
+    # response with no "@".
+    (re.compile(r"postgres(?:ql)?://" + _USERINFO), Severity.CRITICAL, "PostgreSQL connection URI with credentials"),
+    (re.compile(r"mongodb(?:\+srv)?://" + _USERINFO), Severity.CRITICAL, "MongoDB connection URI with credentials"),
+    (re.compile(r"mysql://" + _USERINFO), Severity.CRITICAL, "MySQL connection URI with credentials"),
     # Auth headers and tokens
     (re.compile(r"(?i)bearer\s+[A-Za-z0-9\-_.~+/]{20,}=*"), Severity.HIGH, "Bearer token"),
     # Private keys
-    (re.compile(r"-----BEGIN\s+(RSA\s+|EC\s+|DSA\s+|OPENSSH\s+)?PRIVATE\s+KEY-----"), Severity.CRITICAL, "Private key block"),
+    # The whole block, so redaction removes the key and not just its header. A
+    # block cut off before its END line runs to the end of the text.
+    (re.compile(_PRIVATE_KEY_BEGIN + r"[\s\S]*?(?:-----END[ A-Z]*PRIVATE\s+KEY(?:\s+BLOCK)?-----|\Z)"), Severity.CRITICAL, "Private key block"),
 ]
+
+
+def redact(text: str) -> str:
+    """Replace every secret the detector recognises with a labelled placeholder."""
+    for pat, _sev, label in _SECRET_PATTERNS:
+        text = pat.sub(f"[REDACTED: {label}]", text)
+    return text
 
 
 class SecretDetector(BaseDetector):
