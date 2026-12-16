@@ -9,20 +9,40 @@ from .detectors.injection import InjectionDetector
 from .detectors.secrets import SecretDetector
 
 
-def _get_all_text(tool_def: dict) -> str:
-    """Extract all text from a tool definition for scanning."""
+def _schema_strings(node: Any, out: list[str], depth: int = 0) -> None:
+    """Collect every string in a JSON schema, at any depth.
+
+    Tool poisoning hides instructions wherever the model will read them: nested
+    property descriptions, titles, enum values, defaults and examples, not only
+    the top-level description. Property names are collected too.
+    """
+    if depth > 64:
+        return
+    if isinstance(node, str):
+        out.append(node)
+    elif isinstance(node, dict):
+        for key, value in node.items():
+            if isinstance(key, str):
+                out.append(key)
+            _schema_strings(value, out, depth + 1)
+    elif isinstance(node, list):
+        for item in node:
+            _schema_strings(item, out, depth + 1)
+
+
+def tool_text(tool_def: dict) -> str:
+    """All text in a tool definition that a model may read, for scanning."""
     parts: list[str] = []
-    if desc := tool_def.get("description", ""):
-        parts.append(desc)
-    if name := tool_def.get("name", ""):
-        parts.append(name)
-    # Walk inputSchema properties for description fields
-    schema = tool_def.get("inputSchema", {})
-    for prop_name, prop_def in schema.get("properties", {}).items():
-        if isinstance(prop_def, dict):
-            if pd := prop_def.get("description", ""):
-                parts.append(pd)
+    for key in ("description", "name", "title"):
+        if isinstance(tool_def.get(key), str) and tool_def[key]:
+            parts.append(tool_def[key])
+    for key in ("inputSchema", "outputSchema", "annotations"):
+        _schema_strings(tool_def.get(key), parts)
     return "\n".join(parts)
+
+
+# Kept for callers of the old private name
+_get_all_text = tool_text
 
 
 class Scanner:
@@ -34,7 +54,7 @@ class Scanner:
     def scan_tool(self, tool_def: dict) -> dict[str, DetectionResult]:
         """Scan a single tool definition. Returns {detector_name: result}."""
         name = tool_def.get("name", "<unknown>")
-        desc = _get_all_text(tool_def)
+        desc = tool_text(tool_def)
         schema = tool_def.get("inputSchema", {})
         results: dict[str, DetectionResult] = {}
         for det in self.detectors:
