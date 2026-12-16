@@ -34,8 +34,8 @@ mcp-shield wrap -- npx -y @modelcontextprotocol/server-filesystem
 # scan mode — log threats but don't block (useful for auditing)
 mcp-shield scan -- npx -y @some/mcp-server
 
-# with a custom policy
-mcp-shield wrap --policy my-policy.yaml -- npx -y @some/mcp-server
+# with a custom policy; --server-name picks the `servers:` entry whose tool rules apply
+mcp-shield wrap --policy my-policy.yaml --server-name filesystem -- npx -y @modelcontextprotocol/server-filesystem
 
 # see what got flagged
 mcp-shield report --since 24h
@@ -83,7 +83,9 @@ detectors:
     model: "gpt-4o-mini"
 ```
 
-`require_approval` pauses and waits for a human before proceeding. Useful for write operations you want a second opinion on.
+Per-tool rules under `servers:` apply to the server named with `--server-name`. A blocked tool is refused before the call reaches the server, and arguments that carry a secret are stopped the same way, so nothing has run or left when the agent gets the error.
+
+`require_approval` is parsed but not enforced yet: there is no approval flow, so those calls go through. See [What's next](#whats-next).
 
 ## Detectors
 
