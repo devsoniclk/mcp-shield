@@ -18,6 +18,7 @@ from .detectors.base import BaseDetector, DetectionResult
 from .detectors.injection import InjectionDetector
 from .detectors.secrets import SecretDetector
 from .policy import Policy
+from .scanner import tool_text
 
 
 def _detections_to_dicts(result: DetectionResult) -> list[dict[str, Any]]:
@@ -49,7 +50,9 @@ class MCPProxy:
             name = td.get("name", "<unknown>")
             self._tool_defs[name] = td
             for det in self.detectors:
-                result = det.detect_schema(name, td.get("description", ""), td.get("inputSchema", {}))
+                # Scan the whole definition, as `mcp-shield inspect` does, not just
+                # the top-level description.
+                result = det.detect_schema(name, tool_text(td), td.get("inputSchema", {}))
                 if result.has_findings:
                     self.audit.log_schema_scan(name, _detections_to_dicts(result))
 
