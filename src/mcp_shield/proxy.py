@@ -249,7 +249,9 @@ class MCPProxy:
             self.server_cmd,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            # Inherit stderr. Nothing read a pipe here, so a server that logged
+            # more than the pipe buffer blocked on its next write and hung.
+            stderr=None,
         )
 
         def forward_to_server():

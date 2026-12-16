@@ -122,3 +122,30 @@ def test_error_response_to_a_call_does_not_crash(tmp_path):
     proxy._process_inbound(_call(8, "read_file"))
     error = {"jsonrpc": "2.0", "id": 8, "result": None}
     assert proxy._process_outbound(error) == error
+
+
+def test_run_does_not_hang_on_a_server_that_logs_to_stderr(tmp_path, monkeypatch, capfd):
+    """A server that writes more than a pipe buffer to stderr must not stall."""
+    import io
+    import json
+    import sys
+    import threading
+
+    server = tmp_path / "server.py"
+    server.write_text(
+        "import sys, json\n"
+        "for line in sys.stdin:\n"
+        "    m = json.loads(line)\n"
+        "    sys.stderr.write('x' * 200000 + '\\n'); sys.stderr.flush()\n"
+        "    print(json.dumps({'jsonrpc': '2.0', 'id': m['id'], 'result': {'content': []}}), flush=True)\n"
+    )
+    request = json.dumps(_call(1, "read_file")).encode() + b"\n"
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(request)))
+
+    proxy = MCPProxy(server_cmd=[sys.executable, str(server)], policy=Policy(), audit_log=AuditLog(tmp_path / "logs"))
+    runner = threading.Thread(target=proxy.run, daemon=True)
+    runner.start()
+    runner.join(timeout=20)
+
+    assert not runner.is_alive(), "proxy hung waiting on the server"
+    assert '"id": 1' in capfd.readouterr().out
