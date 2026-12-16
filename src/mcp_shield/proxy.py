@@ -16,7 +16,7 @@ from typing import Any
 from .audit import AuditLog
 from .detectors.base import BaseDetector, DetectionResult
 from .detectors.injection import InjectionDetector
-from .detectors.secrets import SecretDetector
+from .detectors.secrets import SecretDetector, redact
 from .policy import Policy
 
 
@@ -76,12 +76,9 @@ class MCPProxy:
         """Redact detected secrets from text."""
         if not self.policy.redact_secrets:
             return text
-        import re
-        text = re.sub(r"AKIA[0-9A-Z]{16}", "[REDACTED-AWS-KEY]", text)
-        text = re.sub(r"ghp_[A-Za-z0-9]{36}", "[REDACTED-GITHUB-TOKEN]", text)
-        text = re.sub(r"sk-[A-Za-z0-9]{32,}", "[REDACTED-SECRET-KEY]", text)
-        text = re.sub(r"(?i)password\s*[:=]\s*\S{8,}", "password=[REDACTED]", text)
-        return text
+        # Same patterns the detector flags, so nothing it reports is left in
+        # place. This used to cover four of them.
+        return redact(text)
 
     def _process_inbound(self, message: dict) -> dict:
         """Process a message from the agent (outbound to server). Inspect tool calls."""
