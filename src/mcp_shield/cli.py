@@ -21,8 +21,9 @@ def cli():
 @cli.command(context_settings={"ignore_unknown_options": True, "allow_extra_args": True})
 @click.option("--policy", "-p", type=click.Path(), default=None, help="Path to YAML policy file")
 @click.option("--log-dir", type=click.Path(), default=None, help="Audit log directory")
+@click.option("--server-name", "-n", default="", help="Name of the wrapped server under `servers:` in the policy; per-tool rules only apply when it matches")
 @click.argument("command", nargs=-1, type=click.UNPROCESSED)
-def wrap(policy: str | None, log_dir: str | None, command: tuple):
+def wrap(policy: str | None, log_dir: str | None, server_name: str, command: tuple):
     """Transparent MCP proxy — intercepts and inspects all tool calls.
 
     Example: mcp-shield wrap -- npx -y @some/mcp-server
@@ -35,15 +36,16 @@ def wrap(policy: str | None, log_dir: str | None, command: tuple):
 
     p = load_policy(policy)
     audit = AuditLog(log_dir)
-    proxy = MCPProxy(server_cmd=list(command), policy=p, audit_log=audit)
+    proxy = MCPProxy(server_cmd=list(command), policy=p, audit_log=audit, server_name=server_name)
     proxy.run()
 
 
 @cli.command(context_settings={"ignore_unknown_options": True, "allow_extra_args": True})
 @click.option("--policy", "-p", type=click.Path(), default=None, help="Path to YAML policy file")
 @click.option("--log-dir", type=click.Path(), default=None, help="Audit log directory")
+@click.option("--server-name", "-n", default="", help="Name of the wrapped server under `servers:` in the policy; per-tool rules only apply when it matches")
 @click.argument("command", nargs=-1, type=click.UNPROCESSED)
-def scan(policy: str | None, log_dir: str | None, command: tuple):
+def scan(policy: str | None, log_dir: str | None, server_name: str, command: tuple):
     """Audit mode — scan tool schemas and log everything (does not block).
 
     Example: mcp-shield scan -- npx -y @some/mcp-server
@@ -59,7 +61,7 @@ def scan(policy: str | None, log_dir: str | None, command: tuple):
     # Override to log-only mode
     p.on_violation = "log"
     audit = AuditLog(log_dir)
-    proxy = MCPProxy(server_cmd=list(command), policy=p, audit_log=audit)
+    proxy = MCPProxy(server_cmd=list(command), policy=p, audit_log=audit, server_name=server_name)
     proxy.run()
 
 
