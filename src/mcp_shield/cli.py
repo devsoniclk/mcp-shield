@@ -36,7 +36,13 @@ def wrap(policy: str | None, log_dir: str | None, server_name: str, command: tup
 
     p = load_policy(policy)
     audit = AuditLog(log_dir)
-    proxy = MCPProxy(server_cmd=list(command), policy=p, audit_log=audit, server_name=server_name)
+    proxy = MCPProxy(
+        server_cmd=list(command),
+        policy=p,
+        detectors=p.build_detectors(),
+        audit_log=audit,
+        server_name=server_name,
+    )
     proxy.run()
 
 
@@ -61,7 +67,13 @@ def scan(policy: str | None, log_dir: str | None, server_name: str, command: tup
     # Override to log-only mode
     p.on_violation = "log"
     audit = AuditLog(log_dir)
-    proxy = MCPProxy(server_cmd=list(command), policy=p, audit_log=audit, server_name=server_name)
+    proxy = MCPProxy(
+        server_cmd=list(command),
+        policy=p,
+        detectors=p.build_detectors(),
+        audit_log=audit,
+        server_name=server_name,
+    )
     proxy.run()
 
 
@@ -97,7 +109,7 @@ def inspect(tool_file: str, policy: str | None):
     if isinstance(tools, dict) and "tools" in tools:
         tools = tools["tools"]
 
-    scanner = Scanner()
+    scanner = Scanner(detectors=load_policy(policy).build_detectors())
     results = scanner.scan_tools(tools)
 
     if not results:

@@ -16,6 +16,14 @@ _SYSTEM_PROMPT = """You are a security classifier. Given a tool name, its descri
 Respond with JSON: {"malicious": true|false, "reason": "...", "severity": "low"|"medium"|"high"|"critical", "category": "..."}"""
 
 
+def _severity(value: Any) -> Severity:
+    """The model's severity, or medium when it answers with anything else."""
+    try:
+        return Severity(str(value).lower())
+    except ValueError:
+        return Severity.MEDIUM
+
+
 class LLMJudgeDetector(BaseDetector):
     name = "llm_judge"
 
@@ -46,13 +54,13 @@ class LLMJudgeDetector(BaseDetector):
     def detect_schema(self, tool_name: str, tool_description: str, tool_schema: dict) -> DetectionResult:
         prompt = f"Tool name: {tool_name}\nDescription: {tool_description}\nSchema: {json.dumps(tool_schema, indent=2)}"
         result = self._call_llm(prompt)
-        if not result or not result.get("malicious"):
+        if not isinstance(result, dict) or result.get("malicious") is not True:
             return DetectionResult()
         return DetectionResult(detections=[
             Detection(
                 detector=self.name,
-                severity=Severity(result.get("severity", "medium")),
-                message=result.get("reason", "LLM flagged this tool"),
+                severity=_severity(result.get("severity", "medium")),
+                message=str(result.get("reason", "LLM flagged this tool")),
                 details={"category": result.get("category", "unknown")},
             )
         ])
@@ -60,13 +68,13 @@ class LLMJudgeDetector(BaseDetector):
     def detect_call(self, tool_name: str, arguments: dict, response_text: str) -> DetectionResult:
         prompt = f"Tool name: {tool_name}\nArguments: {json.dumps(arguments)}\nResponse (truncated): {response_text[:2000]}"
         result = self._call_llm(prompt)
-        if not result or not result.get("malicious"):
+        if not isinstance(result, dict) or result.get("malicious") is not True:
             return DetectionResult()
         return DetectionResult(detections=[
             Detection(
                 detector=self.name,
-                severity=Severity(result.get("severity", "medium")),
-                message=result.get("reason", "LLM flagged this call"),
+                severity=_severity(result.get("severity", "medium")),
+                message=str(result.get("reason", "LLM flagged this call")),
                 details={"category": result.get("category", "unknown")},
             )
         ])

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pathlib
+import warnings
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -63,6 +64,29 @@ class Policy:
             return val.enabled
         return bool(val)
 
+    def build_detectors(self) -> list:
+        """The detectors this policy turns on, in the order they run.
+
+        prompt_injection and secret_exfiltration add the built-in detectors.
+        llm_judge.enabled adds the LLM judge, which sends tool definitions,
+        call arguments and responses to the configured model; it needs the
+        `llm` extra and OPENAI_API_KEY. There is no PII detector yet, so the
+        pii flag only produces a warning.
+        """
+        from .detectors.injection import InjectionDetector
+        from .detectors.llm_judge import LLMJudgeDetector
+        from .detectors.secrets import SecretDetector
+
+        detectors: list = []
+        if self.detector_enabled("prompt_injection"):
+            detectors.append(InjectionDetector())
+        if self.detector_enabled("secret_exfiltration"):
+            detectors.append(SecretDetector())
+        judge = self.detectors.get("llm_judge")
+        if isinstance(judge, LLMJudgeConfig) and judge.enabled:
+            detectors.append(LLMJudgeDetector(model=judge.model))
+        return detectors
+
 
 def load_policy(path: str | pathlib.Path | None) -> Policy:
     """Load a YAML policy file, falling back to defaults."""
@@ -96,8 +120,15 @@ def load_policy(path: str | pathlib.Path | None) -> Policy:
         lj = det_raw["llm_judge"]
         if isinstance(lj, dict):
             policy.detectors["llm_judge"] = LLMJudgeConfig(
-                enabled=lj.get("enabled", False),
+                enabled=bool(lj.get("enabled", False)),
                 model=lj.get("model", "gpt-4o-mini"),
             )
+        elif isinstance(lj, bool):
+            policy.detectors["llm_judge"] = LLMJudgeConfig(enabled=lj)
+    unknown = set(det_raw) - {"prompt_injection", "secret_exfiltration", "pii", "llm_judge"}
+    if unknown:
+        warnings.warn(f"Unknown detectors in policy, ignored: {', '.join(sorted(unknown))}", stacklevel=2)
+    if policy.detectors.get("pii"):
+        warnings.warn("pii is enabled in the policy, but PII detection is not implemented yet", stacklevel=2)
 
     return policy
