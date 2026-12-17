@@ -40,6 +40,70 @@ def _blocked_response(msg_id: Any, detections: list[dict[str, Any]]) -> dict[str
     }
 
 
+def _string_leaves(value: Any) -> list[str]:
+    """Every string value inside a JSON value, depth first."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [s for v in value.values() for s in _string_leaves(v)]
+    if isinstance(value, list):
+        return [s for v in value for s in _string_leaves(v)]
+    return []
+
+
+def _map_strings(value: Any, fn) -> Any:
+    """Apply fn to every string value inside a JSON value, returning the new value."""
+    if isinstance(value, str):
+        return fn(value)
+    if isinstance(value, dict):
+        return {k: _map_strings(v, fn) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_map_strings(v, fn) for v in value]
+    return value
+
+
+def _response_text(message: dict) -> str:
+    """The text of a tool response that reaches the agent and so must be scanned.
+
+    That is the text content items, the text of embedded resources, every
+    string in structuredContent, and the message and data of an error.
+    """
+    parts: list[str] = []
+    result = message.get("result")
+    if isinstance(result, dict):
+        content = result.get("content", [])
+        if isinstance(content, str):
+            parts.append(content)
+        elif isinstance(content, list):
+            for item in content:
+                if not isinstance(item, dict):
+                    continue
+                if isinstance(item.get("text"), str):
+                    parts.append(item["text"])
+                resource = item.get("resource")
+                if isinstance(resource, dict) and isinstance(resource.get("text"), str):
+                    parts.append(resource["text"])
+        if "structuredContent" in result:
+            parts.extend(_string_leaves(result["structuredContent"]))
+    error = message.get("error")
+    if isinstance(error, dict):
+        if isinstance(error.get("message"), str):
+            parts.append(error["message"])
+        if "data" in error:
+            parts.extend(_string_leaves(error["data"]))
+    return "\n".join(parts)
+
+
+_PARSE_ERROR = {
+    "jsonrpc": "2.0",
+    "id": None,
+    "error": {
+        "code": -32700,
+        "message": "[mcp-shield] Parse error: the message was not valid JSON and was not forwarded",
+    },
+}
+
+
 class MCPProxy:
     """Transparent stdio MCP proxy that inspects messages."""
 
@@ -125,6 +189,57 @@ class MCPProxy:
         # place. This used to cover four of them.
         return redact(text)
 
+    def _redact_response(self, message: dict) -> dict:
+        """Redact secrets everywhere _response_text reads, keeping the shape."""
+        message = dict(message)
+        result = message.get("result")
+        if isinstance(result, dict):
+            result = dict(result)
+            if isinstance(result.get("content"), str):
+                result["content"] = self._redact_secrets(result["content"])
+            elif isinstance(result.get("content"), list):
+                items = []
+                for item in result["content"]:
+                    if isinstance(item, dict):
+                        item = dict(item)
+                        if isinstance(item.get("text"), str):
+                            item["text"] = self._redact_secrets(item["text"])
+                        if isinstance(item.get("resource"), dict):
+                            resource = dict(item["resource"])
+                            if isinstance(resource.get("text"), str):
+                                resource["text"] = self._redact_secrets(resource["text"])
+                            item["resource"] = resource
+                    items.append(item)
+                result["content"] = items
+            if "structuredContent" in result:
+                result["structuredContent"] = _map_strings(result["structuredContent"], self._redact_secrets)
+            message["result"] = result
+        error = message.get("error")
+        if isinstance(error, dict):
+            error = dict(error)
+            if isinstance(error.get("message"), str):
+                error["message"] = self._redact_secrets(error["message"])
+            if "data" in error:
+                error["data"] = _map_strings(error["data"], self._redact_secrets)
+            message["error"] = error
+        return message
+
+    def _handle_inbound_line(self, line: bytes) -> tuple[Any, Any]:
+        """Turn one line from the agent into (to_server, to_agent).
+
+        A line that is not JSON is not forwarded: the proxy cannot inspect it,
+        and a server with a more lenient parser might still read it as a tool
+        call. The agent gets a JSON-RPC parse error instead. Blank lines are
+        dropped.
+        """
+        if not line.strip():
+            return None, None
+        try:
+            message = json.loads(line)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return None, dict(_PARSE_ERROR, error=dict(_PARSE_ERROR["error"]))
+        return self._process_inbound(message)
+
     def _process_inbound(self, message: Any) -> tuple[Any, Any]:
         """Process a message from the agent on its way to the server.
 
@@ -190,18 +305,7 @@ class MCPProxy:
             tool_name = call_info["tool"]
             arguments = call_info["arguments"]
 
-            # Extract response text
-            result = message.get("result")
-            if not isinstance(result, dict):
-                result = {}
-            content = result.get("content", [])
-            response_text = ""
-            if isinstance(content, list):
-                response_text = "\n".join(
-                    c["text"] for c in content if isinstance(c, dict) and isinstance(c.get("text"), str)
-                )
-            elif isinstance(content, str):
-                response_text = content
+            response_text = _response_text(message)
 
             # Check call, keeping what the request check found in the arguments
             action, detections = self._check_call(tool_name, arguments, response_text)
@@ -224,10 +328,7 @@ class MCPProxy:
                 message = _blocked_response(msg_id, detections)
 
             if action == "redact" or self.policy.redact_secrets:
-                if isinstance(result, dict) and "content" in result:
-                    for item in result.get("content", []):
-                        if isinstance(item, dict) and isinstance(item.get("text"), str):
-                            item["text"] = self._redact_secrets(item["text"])
+                message = self._redact_response(message)
 
         # Scan tool definitions if this is a tools/list response
         result = message.get("result", {})
@@ -260,16 +361,11 @@ class MCPProxy:
             """Read from agent stdin, process, forward to server stdin."""
             try:
                 for line in sys.stdin.buffer:
-                    try:
-                        message = json.loads(line)
-                        to_server, to_agent = self._process_inbound(message)
-                        if to_agent is not None:
-                            write_to_agent(to_agent)
-                        if to_server is not None:
-                            proc.stdin.write(json.dumps(to_server).encode() + b"\n")
-                            proc.stdin.flush()
-                    except json.JSONDecodeError:
-                        proc.stdin.write(line)
+                    to_server, to_agent = self._handle_inbound_line(line)
+                    if to_agent is not None:
+                        write_to_agent(to_agent)
+                    if to_server is not None:
+                        proc.stdin.write(json.dumps(to_server).encode() + b"\n")
                         proc.stdin.flush()
             except (BrokenPipeError, EOFError):
                 pass
