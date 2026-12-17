@@ -5,11 +5,35 @@ from __future__ import annotations
 import json
 import os
 import pathlib
-import time
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from .detectors.secrets import redact
+
 DEFAULT_LOG_DIR = pathlib.Path.home() / ".mcp-shield" / "logs"
+
+_SINCE = re.compile(r"(\d+)([mhd])")
+_UNITS = {"m": "minutes", "h": "hours", "d": "days"}
+
+
+def parse_since(since: str) -> timedelta:
+    """Read a window such as '30m', '24h' or '7d'; anything else is an error."""
+    match = _SINCE.fullmatch(since.strip())
+    if not match:
+        raise ValueError(f"--since must look like 30m, 24h or 7d, got {since!r}")
+    return timedelta(**{_UNITS[match.group(2)]: int(match.group(1))})
+
+
+def _redact_value(value: Any) -> Any:
+    """Redact secrets in every string inside a JSON-like value."""
+    if isinstance(value, str):
+        return redact(value)
+    if isinstance(value, dict):
+        return {k: _redact_value(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_redact_value(v) for v in value]
+    return value
 
 
 class AuditLog:
@@ -17,7 +41,8 @@ class AuditLog:
 
     def __init__(self, log_dir: str | pathlib.Path | None = None):
         self.log_dir = pathlib.Path(log_dir) if log_dir else DEFAULT_LOG_DIR
-        self.log_dir.mkdir(parents=True, exist_ok=True)
+        # The log holds tool arguments and responses, so only the owner reads it.
+        self.log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
 
     def _current_log(self) -> pathlib.Path:
         date_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -26,7 +51,8 @@ class AuditLog:
     def log(self, entry: dict[str, Any]) -> None:
         """Append a JSON entry to today's log file."""
         entry.setdefault("timestamp", datetime.now(timezone.utc).isoformat())
-        with open(self._current_log(), "a") as f:
+        fd = os.open(self._current_log(), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as f:
             f.write(json.dumps(entry) + "\n")
 
     def log_tool_call(
@@ -38,12 +64,15 @@ class AuditLog:
         detections: list[dict[str, Any]] | None = None,
         action: str = "allow",
     ) -> None:
+        # The secret detector flags credentials in arguments and responses; the
+        # log used to keep them in plain text right next to that finding.
+        # Redact before cutting the preview, so a secret is never half-kept.
         self.log({
             "type": "tool_call",
             "server": server,
             "tool": tool_name,
-            "arguments": arguments,
-            "response_preview": response_text[:500],
+            "arguments": _redact_value(arguments),
+            "response_preview": redact(response_text)[:500],
             "detections": detections or [],
             "action": action,
         })
@@ -56,15 +85,8 @@ class AuditLog:
         })
 
     def _parse_since(self, since: str) -> datetime:
-        """Parse '24h', '7d', '30m' etc. into a datetime cutoff."""
-        now = datetime.now(timezone.utc)
-        if since.endswith("h"):
-            return now - timedelta(hours=int(since[:-1]))
-        if since.endswith("d"):
-            return now - timedelta(days=int(since[:-1]))
-        if since.endswith("m"):
-            return now - timedelta(minutes=int(since[:-1]))
-        return now - timedelta(hours=24)
+        """Turn '24h', '7d' or '30m' into a cutoff time."""
+        return datetime.now(timezone.utc) - parse_since(since)
 
     def report(self, since: str = "24h") -> dict[str, Any]:
         """Generate a summary report of flagged calls."""
@@ -76,7 +98,7 @@ class AuditLog:
         flagged_entries: list[dict] = []
 
         for log_file in sorted(self.log_dir.glob("audit-*.jsonl")):
-            with open(log_file) as f:
+            with open(log_file, encoding="utf-8") as f:
                 for line in f:
                     try:
                         entry = json.loads(line)
@@ -87,6 +109,8 @@ class AuditLog:
                         entry_time = datetime.fromisoformat(ts)
                     except (ValueError, TypeError):
                         continue
+                    if entry_time.tzinfo is None:
+                        entry_time = entry_time.replace(tzinfo=timezone.utc)
                     if entry_time < cutoff:
                         continue
                     if entry.get("type") == "tool_call":
@@ -132,7 +156,7 @@ def print_report(report: dict[str, Any]) -> None:
         for det, count in report["by_detector"].items():
             print(f"    {det:25s} {count}")
     if report["flagged_entries"]:
-        print(f"\n  Recent flagged calls (showing up to 10):")
-        for entry in report["flagged_entries"][:10]:
+        print("\n  Recent flagged calls (newest first, up to 10):")
+        for entry in report["flagged_entries"][::-1][:10]:
             print(f"    [{entry.get('timestamp', '?')[:19]}] {entry.get('server', '?')}/{entry.get('tool', '?')} — {entry.get('action', '?')}")
     print(f"\n{'='*60}\n")
