@@ -49,7 +49,9 @@ class Scanner:
     """Runs detectors against tool schemas."""
 
     def __init__(self, detectors: list[BaseDetector] | None = None):
-        self.detectors = detectors or [InjectionDetector(), SecretDetector()]
+        # None means the built-in pair; an empty list (every detector turned
+        # off in the policy) must stay empty.
+        self.detectors = [InjectionDetector(), SecretDetector()] if detectors is None else list(detectors)
 
     def scan_tool(self, tool_def: dict) -> dict[str, DetectionResult]:
         """Scan a single tool definition. Returns {detector_name: result}."""

@@ -95,6 +95,8 @@ The secrets detector looks for AWS keys, GitHub tokens, connection strings, priv
 
 The LLM judge is opt-in. It sends flagged-but-uncertain payloads to a cheap model for classification. Adds latency, costs money, catches edge cases the regex misses.
 
+The `detectors:` section of the policy decides which detectors run in `wrap`, `scan` and `inspect`. Setting `prompt_injection: false` or `secret_exfiltration: false` turns that detector off. Turning on `llm_judge` sends tool definitions, arguments and responses to the configured model, so it needs the `llm` extra (`pip install mcp-shield[llm]`) and `OPENAI_API_KEY`. A `pii` key is accepted but only prints a warning, since PII detection is not implemented yet, and unknown detector keys also warn instead of being ignored silently.
+
 Full threat model in [docs/threat-model.md](docs/threat-model.md).
 
 ## What's next

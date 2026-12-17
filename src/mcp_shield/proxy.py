@@ -53,7 +53,9 @@ class MCPProxy:
     ):
         self.server_cmd = server_cmd
         self.policy = policy
-        self.detectors = detectors or [InjectionDetector(), SecretDetector()]
+        # None means the built-in pair; an empty list (every detector turned
+        # off in the policy) must stay empty.
+        self.detectors = [InjectionDetector(), SecretDetector()] if detectors is None else list(detectors)
         self.audit = audit_log or AuditLog()
         # Name of the wrapped server as it appears under `servers:` in the
         # policy. Per-tool rules only apply when it matches.
