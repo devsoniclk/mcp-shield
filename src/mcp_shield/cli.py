@@ -8,7 +8,7 @@ import sys
 import click
 
 from .audit import AuditLog, print_report
-from .policy import load_policy
+from .policy import PolicyError, load_policy as _load_policy
 
 
 @click.group()
@@ -16,6 +16,14 @@ from .policy import load_policy
 def cli():
     """mcp-shield — Security gateway for MCP servers."""
     pass
+
+
+def load_policy(path):
+    """Load the policy, turning a broken file into a clean CLI error."""
+    try:
+        return _load_policy(path)
+    except PolicyError as exc:
+        raise click.ClickException(str(exc)) from exc
 
 
 @cli.command(context_settings={"ignore_unknown_options": True, "allow_extra_args": True})

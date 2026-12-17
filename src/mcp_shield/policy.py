@@ -10,6 +10,17 @@ from typing import Any
 import yaml
 
 
+VIOLATION_ACTIONS = ("block", "warn", "log", "redact")
+
+
+class PolicyError(ValueError):
+    """The policy file is missing or malformed.
+
+    Raised instead of falling back to defaults, because a typo in a security
+    policy should stop the proxy rather than quietly drop a block rule.
+    """
+
+
 @dataclass
 class ToolPolicy:
     allow: bool = True
@@ -30,7 +41,7 @@ class LLMJudgeConfig:
 
 @dataclass
 class Policy:
-    on_violation: str = "block"  # block | warn | log
+    on_violation: str = "block"  # block | warn | log | redact
     redact_secrets: bool = True
     servers: dict[str, ServerPolicy] = field(default_factory=dict)
     detectors: dict[str, Any] = field(default_factory=lambda: {
@@ -44,7 +55,7 @@ class Policy:
         sp = self.servers.get(server_name)
         if sp:
             tp = sp.tools.get(tool_name)
-            if tp and tp.block:
+            if tp and (tp.block or not tp.allow):
                 return True
         return False
 
@@ -88,43 +99,81 @@ class Policy:
         return detectors
 
 
+def _flag(value: Any, where: str) -> bool:
+    if isinstance(value, bool):
+        return value
+    raise PolicyError(f"{where} must be true or false, got {value!r}")
+
+
+def _mapping(value: Any, where: str) -> dict:
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise PolicyError(f"{where} must be a mapping, got {type(value).__name__}")
+    return value
+
+
 def load_policy(path: str | pathlib.Path | None) -> Policy:
-    """Load a YAML policy file, falling back to defaults."""
+    """Load a YAML policy file.
+
+    With no path the built-in defaults are used. A path that does not exist,
+    or a file with an unknown action or a malformed rule, raises PolicyError,
+    so a broken policy never runs as a weaker one.
+    """
     policy = Policy()
     if path is None:
         return policy
     path = pathlib.Path(path)
-    if not path.exists():
-        return policy
+    if not path.is_file():
+        raise PolicyError(f"Policy file not found: {path}")
     with open(path) as f:
-        raw = yaml.safe_load(f) or {}
+        try:
+            raw = yaml.safe_load(f)
+        except yaml.YAMLError as exc:
+            raise PolicyError(f"Policy file {path} is not valid YAML: {exc}") from exc
+    raw = _mapping(raw, "the policy")
 
-    defaults = raw.get("defaults", {})
-    policy.on_violation = defaults.get("on_violation", policy.on_violation)
-    policy.redact_secrets = defaults.get("redact_secrets", policy.redact_secrets)
+    defaults = _mapping(raw.get("defaults"), "defaults")
+    action = defaults.get("on_violation", policy.on_violation)
+    if not isinstance(action, str) or action.strip().lower() not in VIOLATION_ACTIONS:
+        raise PolicyError(
+            f"defaults.on_violation must be one of {', '.join(VIOLATION_ACTIONS)}, got {action!r}"
+        )
+    policy.on_violation = action.strip().lower()
+    if "redact_secrets" in defaults:
+        policy.redact_secrets = _flag(defaults["redact_secrets"], "defaults.redact_secrets")
 
-    for srv_name, srv_def in raw.get("servers", {}).items():
+    for srv_name, srv_def in _mapping(raw.get("servers"), "servers").items():
+        srv_def = _mapping(srv_def, f"servers.{srv_name}")
         sp = ServerPolicy()
-        for tool_name, tool_def in (srv_def.get("tools") or {}).items():
-            sp.tools[tool_name] = ToolPolicy(
-                block=tool_def.get("block", False),
-                require_approval=tool_def.get("require_approval", False),
+        for tool_name, tool_def in _mapping(srv_def.get("tools"), f"servers.{srv_name}.tools").items():
+            where = f"servers.{srv_name}.tools.{tool_name}"
+            tool_def = _mapping(tool_def, where)
+            unknown_keys = set(tool_def) - {"allow", "block", "require_approval"}
+            if unknown_keys:
+                raise PolicyError(f"{where} has unknown keys: {', '.join(sorted(map(str, unknown_keys)))}")
+            sp.tools[str(tool_name)] = ToolPolicy(
+                allow=_flag(tool_def.get("allow", True), f"{where}.allow"),
+                block=_flag(tool_def.get("block", False), f"{where}.block"),
+                require_approval=_flag(tool_def.get("require_approval", False), f"{where}.require_approval"),
             )
-        policy.servers[srv_name] = sp
+        policy.servers[str(srv_name)] = sp
 
-    det_raw = raw.get("detectors", {})
+    det_raw = _mapping(raw.get("detectors"), "detectors")
     for key in ("prompt_injection", "secret_exfiltration", "pii"):
         if key in det_raw:
-            policy.detectors[key] = bool(det_raw[key])
+            policy.detectors[key] = _flag(det_raw[key], f"detectors.{key}")
     if "llm_judge" in det_raw:
         lj = det_raw["llm_judge"]
         if isinstance(lj, dict):
             policy.detectors["llm_judge"] = LLMJudgeConfig(
-                enabled=bool(lj.get("enabled", False)),
+                enabled=_flag(lj.get("enabled", False), "detectors.llm_judge.enabled"),
                 model=lj.get("model", "gpt-4o-mini"),
             )
         elif isinstance(lj, bool):
             policy.detectors["llm_judge"] = LLMJudgeConfig(enabled=lj)
+        else:
+            raise PolicyError(f"detectors.llm_judge must be true, false or a mapping, got {lj!r}")
     unknown = set(det_raw) - {"prompt_injection", "secret_exfiltration", "pii", "llm_judge"}
     if unknown:
         warnings.warn(f"Unknown detectors in policy, ignored: {', '.join(sorted(unknown))}", stacklevel=2)
