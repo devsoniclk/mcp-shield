@@ -87,7 +87,10 @@ def report(since: str, log_dir: str | None, json_output: bool):
     Example: mcp-shield report --since 7d
     """
     audit = AuditLog(log_dir)
-    r = audit.report(since)
+    try:
+        r = audit.report(since)
+    except ValueError as exc:
+        raise click.BadParameter(str(exc), param_hint="--since") from exc
     if json_output:
         click.echo(json.dumps(r, indent=2, default=str))
     else:
