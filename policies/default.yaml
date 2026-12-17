@@ -2,7 +2,7 @@
 # This policy provides sensible security defaults for MCP server connections.
 
 defaults:
-  # Action on violation: block | warn | log
+  # Action on violation: block | warn | log | redact
   on_violation: block
   # Automatically redact detected secrets in responses
   redact_secrets: true

@@ -1,0 +1,110 @@
+"""A mistake in the policy file must stop the proxy, never weaken it."""
+
+import json
+
+import pytest
+from click.testing import CliRunner
+
+from mcp_shield.cli import cli
+from mcp_shield.policy import PolicyError, load_policy
+from mcp_shield.proxy import MCPProxy
+
+
+def _write(tmp_path, body):
+    path = tmp_path / "policy.yaml"
+    path.write_text(body if isinstance(body, str) else json.dumps(body))
+    return path
+
+
+def _tools(tools):
+    return {"servers": {"fs": {"tools": tools}}}
+
+
+def test_allow_false_blocks_the_tool(tmp_path):
+    p = load_policy(_write(tmp_path, _tools({"rm": {"allow": False}})))
+    assert p.is_tool_blocked("fs", "rm") is True
+
+
+def test_allow_false_is_refused_before_the_server(tmp_path):
+    p = load_policy(_write(tmp_path, _tools({"rm": {"allow": False}})))
+    proxy = MCPProxy(server_cmd=["true"], policy=p, detectors=[], server_name="fs")
+    action, detections = proxy._check_request("rm", {})
+    assert action == "block"
+    assert detections[0]["detector"] == "policy"
+
+
+def test_allow_true_still_allows(tmp_path):
+    p = load_policy(_write(tmp_path, _tools({"read": {"allow": True}})))
+    assert p.is_tool_blocked("fs", "read") is False
+
+
+@pytest.mark.parametrize("value", ["Block", " WARN ", "log", "redact"])
+def test_on_violation_is_normalised(tmp_path, value):
+    p = load_policy(_write(tmp_path, {"defaults": {"on_violation": value}}))
+    assert p.on_violation == value.strip().lower()
+
+
+@pytest.mark.parametrize("value", ["blok", "deny", "", 1, None, ["block"]])
+def test_unknown_on_violation_raises(tmp_path, value):
+    with pytest.raises(PolicyError, match="on_violation"):
+        load_policy(_write(tmp_path, {"defaults": {"on_violation": value}}))
+
+
+def test_tool_with_no_rules_is_a_no_op(tmp_path):
+    p = load_policy(_write(tmp_path, "servers:\n  fs:\n    tools:\n      read_file:\n"))
+    assert p.is_tool_blocked("fs", "read_file") is False
+
+
+def test_tool_rule_that_is_not_a_mapping_raises(tmp_path):
+    with pytest.raises(PolicyError, match="servers.fs.tools.rm must be a mapping"):
+        load_policy(_write(tmp_path, _tools({"rm": "block"})))
+
+
+def test_misspelled_tool_key_raises(tmp_path):
+    with pytest.raises(PolicyError, match="blcok"):
+        load_policy(_write(tmp_path, _tools({"rm": {"blcok": True}})))
+
+
+def test_string_flag_raises(tmp_path):
+    # "false" in quotes is a string, and bool("false") is True.
+    with pytest.raises(PolicyError, match="redact_secrets"):
+        load_policy(_write(tmp_path, {"defaults": {"redact_secrets": "false"}}))
+    with pytest.raises(PolicyError, match="block"):
+        load_policy(_write(tmp_path, _tools({"rm": {"block": "yes please"}})))
+
+
+def test_policy_that_is_not_a_mapping_raises(tmp_path):
+    with pytest.raises(PolicyError, match="must be a mapping"):
+        load_policy(_write(tmp_path, "- block\n- warn\n"))
+
+
+def test_invalid_yaml_raises(tmp_path):
+    with pytest.raises(PolicyError, match="not valid YAML"):
+        load_policy(_write(tmp_path, "defaults: [unclosed\n"))
+
+
+def test_empty_file_uses_defaults(tmp_path):
+    p = load_policy(_write(tmp_path, ""))
+    assert p.on_violation == "block"
+    assert p.redact_secrets is True
+
+
+def test_directory_is_not_a_policy(tmp_path):
+    with pytest.raises(PolicyError, match="not found"):
+        load_policy(tmp_path)
+
+
+def test_cli_reports_a_missing_policy_cleanly(tmp_path):
+    result = CliRunner().invoke(cli, ["wrap", "--policy", str(tmp_path / "nope.yaml"), "--", "true"])
+    assert result.exit_code != 0
+    assert "Policy file not found" in result.output
+    assert "Traceback" not in result.output
+
+
+def test_shipped_default_policy_loads():
+    import pathlib
+
+    root = pathlib.Path(__file__).resolve().parent.parent
+    p = load_policy(root / "policies" / "default.yaml")
+    assert p.is_tool_blocked("filesystem", "delete_file") is True
+    assert p.is_tool_blocked("filesystem", "read_file") is False

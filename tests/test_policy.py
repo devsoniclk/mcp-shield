@@ -3,9 +3,10 @@
 import pathlib
 import tempfile
 
+import pytest
 import yaml
 
-from mcp_shield.policy import LLMJudgeConfig, Policy, load_policy
+from mcp_shield.policy import LLMJudgeConfig, Policy, PolicyError, load_policy
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
 
@@ -56,9 +57,9 @@ def test_load_policy_from_yaml():
     pathlib.Path(path).unlink()
 
 
-def test_load_missing_policy_returns_defaults():
-    policy = load_policy("/nonexistent/policy.yaml")
-    assert policy.on_violation == "block"
+def test_load_missing_policy_raises():
+    with pytest.raises(PolicyError, match="not found"):
+        load_policy("/nonexistent/policy.yaml")
 
 
 def test_load_none_returns_defaults():
