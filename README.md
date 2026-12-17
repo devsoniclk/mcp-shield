@@ -95,6 +95,8 @@ The injection detector uses regex + heuristics: role-override patterns, chat tem
 
 The secrets detector looks for AWS keys, GitHub tokens, connection strings, private keys, bearer tokens. Redacts them from the proxied response by default.
 
+A response is scanned and redacted everywhere the agent can read it: text content, embedded resource text, every string in `structuredContent`, and the message and data of an error. A line from the agent that is not valid JSON is answered with a parse error and is not passed to the server, since the proxy cannot inspect it.
+
 The LLM judge is opt-in. It sends flagged-but-uncertain payloads to a cheap model for classification. Adds latency, costs money, catches edge cases the regex misses.
 
 The `detectors:` section of the policy decides which detectors run in `wrap`, `scan` and `inspect`. Setting `prompt_injection: false` or `secret_exfiltration: false` turns that detector off. Turning on `llm_judge` sends tool definitions, arguments and responses to the configured model, so it needs the `llm` extra (`pip install mcp-shield[llm]`) and `OPENAI_API_KEY`. A `pii` key is accepted but only prints a warning, since PII detection is not implemented yet, and unknown detector keys also warn instead of being ignored silently.
