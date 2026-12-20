@@ -125,3 +125,9 @@ MIT
 Engineered by **[Lakshitha Dananjaya](https://github.com/devsoniclk)** (`@devsoniclk`) | [X / Twitter](https://x.com/BeingDananjaye) | [dlxconsult.com](https://dlxconsult.com)
 
 ⭐ **Star this repository** to bookmark it and follow [@devsoniclk](https://github.com/devsoniclk) for production-grade agent security and quant trading tools.
+
+## Tests
+
+```bash
+python3 -m pytest
+```
