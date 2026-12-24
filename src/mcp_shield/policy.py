@@ -180,9 +180,14 @@ def load_policy(path: str | pathlib.Path | None) -> Policy:
         lj = det_raw["llm_judge"]
         if isinstance(lj, dict):
             _known_keys(lj, ("enabled", "model"), "detectors.llm_judge")
+            model = lj.get("model", "gpt-4o-mini")
+            # A model that is not a name makes every judge call fail, and a
+            # failed call flags nothing, so the judge would never fire.
+            if not isinstance(model, str) or not model.strip():
+                raise PolicyError(f"detectors.llm_judge.model must be a model name, got {model!r}")
             policy.detectors["llm_judge"] = LLMJudgeConfig(
                 enabled=_flag(lj.get("enabled", False), "detectors.llm_judge.enabled"),
-                model=lj.get("model", "gpt-4o-mini"),
+                model=model.strip(),
             )
         elif isinstance(lj, bool):
             policy.detectors["llm_judge"] = LLMJudgeConfig(enabled=lj)
