@@ -58,8 +58,9 @@ mcp-shield is a security proxy that sits between an AI agent and MCP (Model Cont
 - Response includes database connection strings with credentials
 - Private keys embedded in responses
 - Bearer tokens leaked through tool responses
+- A reply to the server's `sampling/createMessage` request carries a secret from the client's context
 
-**Mitigation:** `SecretDetector` scans both arguments and responses for known credential patterns.
+**Mitigation:** `SecretDetector` scans arguments, responses and the agent's replies to sampling requests for known credential patterns.
 
 ### 4. Policy Bypass
 

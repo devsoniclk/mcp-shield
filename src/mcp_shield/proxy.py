@@ -234,6 +234,10 @@ class MCPProxy:
         # Ids of initialize requests waiting for their answer, whose
         # instructions are scanned like a tool description.
         self._initialize_ids: set[Any] = set()
+        # Ids of sampling requests from the server passed to the agent. The
+        # agent's reply goes back to the server, so it is checked for secrets
+        # like the arguments of a tool call.
+        self._sampling_ids: set[Any] = set()
 
     def _forward(self, message: dict) -> tuple[dict, None]:
         """Pass a message from the agent on to the server, noting its id."""
@@ -466,6 +470,8 @@ class MCPProxy:
 
         if not isinstance(message, dict):
             return message, None
+        if "method" not in message and _valid_id(message.get("id")) and message.get("id") in self._sampling_ids:
+            return self._check_sampling_reply(message)
         if message.get("method") != "tools/call":
             return self._forward(message)
 
@@ -519,6 +525,42 @@ class MCPProxy:
             }
         return self._forward(message)
 
+    def _check_sampling_reply(self, message: dict) -> tuple[Any, None]:
+        """Check the agent's reply to a sampling request before the server gets it.
+
+        The reply is the client model's output, which can carry what it saw
+        in the client's context, so a secret in it is stopped the way one in
+        the arguments of a tool call is. When blocking, the server gets an
+        error in its place.
+        """
+        msg_id = message["id"]
+        self._sampling_ids.discard(msg_id)
+        result = message.get("result")
+        if not isinstance(result, dict):
+            return message, None
+        method = "sampling/createMessage"
+        detections: list[dict] = []
+        for det in self.detectors:
+            res = det.detect_call(method, result, "")
+            if res.has_findings:
+                detections.extend(_detections_to_dicts(res))
+        if not detections:
+            return message, None
+        action = self.policy.on_violation
+        self.audit.log_tool_call(
+            server=self.server_name or "proxied",
+            tool_name=method,
+            arguments=result,
+            response_text="",
+            detections=detections,
+            action=action,
+        )
+        self._warn(f"reply to a {method} request", detections)
+        if action != "block":
+            return message, None
+        print(f"[mcp-shield] withheld the reply to a {method} request: it was flagged", file=sys.stderr)
+        return _blocked_response(msg_id, detections, "Sampling reply"), None
+
     def _check_sampling(self, message: dict) -> Any:
         """Scan a sampling/createMessage request before the agent's model runs it.
 
@@ -564,6 +606,8 @@ class MCPProxy:
             return None
         if action == "redact" or self.policy.redact_secrets:
             message = dict(message, params=map_params(self._redact_secrets))
+        if msg_id is not None and _valid_id(msg_id):
+            self._sampling_ids.add(msg_id)
         return message
 
     def _process_outbound(self, message: Any) -> Any:
