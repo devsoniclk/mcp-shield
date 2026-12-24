@@ -29,15 +29,24 @@ def _reveal_tags(text: str) -> str:
     return _TAG_CHARS.sub(lambda m: "".join(chr(ord(c) - 0xE0000) for c in m.group()), text)
 
 
+# Characters Unicode lists as default ignorable (rendered as nothing) that
+# are not format characters: the combining grapheme joiner, variation
+# selectors, Mongolian free variation selectors and Hangul fillers.
+_IGNORABLE = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u3164\ufe00-\ufe0f\uffa0\U000E0100-\U000E01EF]")
+
+
 def _normalize(text: str) -> str:
     """Undo the encodings used to slip phrases past the patterns.
 
-    Tag characters become the ASCII they hide, NFKC folds fullwidth and other
-    compatibility forms to plain letters, and invisible format characters
-    (zero-width, bidi, soft hyphen) are dropped so they cannot split a word.
+    Tag characters become the ASCII they hide, NFKD folds fullwidth and other
+    compatibility forms to plain letters and splits accents off them, and
+    invisible characters (zero-width, bidi, soft hyphen, variation selectors,
+    the combining grapheme joiner) and combining marks are dropped so they
+    cannot split a word or disguise a letter.
     """
-    text = unicodedata.normalize("NFKC", _reveal_tags(text))
-    return "".join(c for c in text if unicodedata.category(c) != "Cf")
+    text = unicodedata.normalize("NFKD", _reveal_tags(text))
+    text = _IGNORABLE.sub("", text)
+    return "".join(c for c in text if unicodedata.category(c) not in ("Cf", "Mn"))
 
 
 def _hidden_unicode(text: str, detector: str) -> list[Detection]:
