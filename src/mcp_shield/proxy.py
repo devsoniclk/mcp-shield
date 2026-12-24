@@ -214,13 +214,40 @@ class MCPProxy:
         # Errors the proxy sends to the server itself, in place of a server
         # request it did not pass to the agent. run() writes them out.
         self._server_replies: list[dict] = []
+        # Ids of initialize requests waiting for their answer, whose
+        # instructions are scanned like a tool description.
+        self._initialize_ids: set[Any] = set()
 
     def _forward(self, message: dict) -> tuple[dict, None]:
         """Pass a message from the agent on to the server, noting its id."""
         msg_id = message.get("id")
         if "method" in message and msg_id is not None and _valid_id(msg_id):
             self._open_requests.add(msg_id)
+            if message["method"] == "initialize":
+                self._initialize_ids.add(msg_id)
         return message, None
+
+    def _check_instructions(self, message: dict) -> dict:
+        """Scan the instructions in an initialize result.
+
+        Clients add the server's instructions to the model's context, often
+        to its system prompt, so they are scanned like a tool description.
+        When blocking, flagged instructions are left out of the result.
+        """
+        result = message.get("result")
+        if not isinstance(result, dict) or not isinstance(result.get("instructions"), str):
+            return message
+        found = False
+        for det in self.detectors:
+            res = det.detect_schema("<server instructions>", result["instructions"], {})
+            if res.has_findings:
+                found = True
+                self.audit.log_schema_scan("<server instructions>", _detections_to_dicts(res))
+        if not found or self.policy.on_violation != "block":
+            return message
+        print("[mcp-shield] withheld the server's instructions: they were flagged", file=sys.stderr)
+        result = {k: v for k, v in result.items() if k != "instructions"}
+        return dict(message, result=result)
 
     def _scan_tool_definitions(self, tools: Any) -> list[dict]:
         """Scan and cache tool definitions, log findings.
@@ -544,6 +571,9 @@ class MCPProxy:
                 print(f"[mcp-shield] dropped a response from the server to id {msg_id!r}: no request is waiting for it", file=sys.stderr)
                 return None
             self._open_requests.discard(msg_id)
+            if msg_id in self._initialize_ids:
+                self._initialize_ids.discard(msg_id)
+                message = self._check_instructions(message)
         # `is not None`: 0 is a valid JSON-RPC id, and a falsy check let its
         # response through unscanned. _valid_id first, because a list or
         # object id cannot be looked up at all.
