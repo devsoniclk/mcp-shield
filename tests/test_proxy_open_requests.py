@@ -99,3 +99,28 @@ def test_server_request_with_a_waiting_id_does_not_take_its_scan(tmp_path):
     assert "blocked" in out["error"]["message"]
     # The ping was not logged as the call's answer.
     assert proxy.audit.report("1h")["total_calls"] == 1
+
+
+def _cancel(request_id):
+    return {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": request_id, "reason": "timeout"}}
+
+
+def test_cancelled_call_is_forgotten(tmp_path):
+    proxy = _proxy(tmp_path)
+    proxy._process_inbound(_call(11))
+    proxy._process_inbound(_call(12))
+
+    cancel = _cancel(11)
+    assert proxy._process_inbound(cancel) == (cancel, None)
+    assert 11 not in proxy._pending_calls and 11 not in proxy._open_requests
+
+    assert proxy._process_outbound(_text_result(11, "late")) is None
+    assert proxy._process_outbound(_text_result(12, "file contents")) == _text_result(12, "file contents")
+
+
+def test_malformed_cancel_is_forwarded(tmp_path):
+    proxy = _proxy(tmp_path)
+    proxy._process_inbound(_call(13))
+    for cancel in (_cancel([13]), _cancel(None), {"jsonrpc": "2.0", "method": "notifications/cancelled"}):
+        assert proxy._process_inbound(cancel) == (cancel, None)
+    assert 13 in proxy._pending_calls

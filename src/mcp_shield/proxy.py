@@ -248,6 +248,20 @@ class MCPProxy:
                 self._initialize_ids.add(msg_id)
         return message, None
 
+    def _forget_request(self, params: Any) -> None:
+        """Stop waiting for the answer to a request the agent cancelled.
+
+        The server need not answer a cancelled request, so its entries used
+        to stay for the rest of the session. A late answer is now dropped,
+        which is what the agent does with it too.
+        """
+        request_id = params.get("requestId") if isinstance(params, dict) else None
+        if request_id is None or not _valid_id(request_id):
+            return
+        self._open_requests.discard(request_id)
+        self._pending_calls.pop(request_id, None)
+        self._initialize_ids.discard(request_id)
+
     def _warn(self, subject: str, detections: list[dict]) -> None:
         """With on_violation: warn, say on stderr what was flagged.
 
@@ -470,6 +484,9 @@ class MCPProxy:
 
         if not isinstance(message, dict):
             return message, None
+        if message.get("method") == "notifications/cancelled":
+            self._forget_request(message.get("params"))
+            return self._forward(message)
         if "method" not in message and _valid_id(message.get("id")) and message.get("id") in self._sampling_ids:
             return self._check_sampling_reply(message)
         if message.get("method") != "tools/call":
