@@ -619,6 +619,14 @@ class MCPProxy:
         if not isinstance(message, dict):
             return message
 
+        if "method" in message and ("result" in message or "error" in message):
+            # Neither a request nor a response. The checks below take it for a
+            # request and pass its result or error on unscanned, while a client
+            # such as the MCP Python SDK reads it as the answer to the waiting
+            # call with that id.
+            print("[mcp-shield] dropped a message from the server that has both a method and a result or error", file=sys.stderr)
+            return None
+
         if message.get("method") == "sampling/createMessage":
             return self._check_sampling(message)
 
