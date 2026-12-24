@@ -128,6 +128,12 @@ def _map_content_item(item: Any, fn) -> Any:
         if isinstance(resource.get("text"), str):
             resource["text"] = fn(resource["text"])
         item["resource"] = resource
+    if item.get("type") == "tool_result":
+        # A tool result in a sampling message holds content blocks of its own.
+        if isinstance(item.get("content"), list):
+            item["content"] = [_map_content_item(c, fn) for c in item["content"]]
+        if "structuredContent" in item:
+            item["structuredContent"] = _map_strings(item["structuredContent"], fn)
     return item
 
 
@@ -610,6 +616,10 @@ class MCPProxy:
             return new
 
         map_params(collect)
+        # Tools the server offers the agent's model for this request: their
+        # definitions reach that model just as the tools of a tools/list do.
+        if isinstance(params.get("tools"), list):
+            parts.extend(tool_text(td) for td in params["tools"] if isinstance(td, dict))
         method = message["method"]
         action, detections = self._check_call(method, {}, "\n".join(parts))
         self.audit.log_tool_call(
