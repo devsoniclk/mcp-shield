@@ -113,3 +113,56 @@ def test_sampling_request_that_fails_to_check_is_refused_to_the_server(tmp_path,
     [reply] = proxy._server_replies
     assert reply["id"] == 3
     assert reply["error"]["code"] == -32603
+
+
+def test_injection_in_a_tool_result_of_a_sampling_message_is_refused(tmp_path):
+    proxy = _proxy(tmp_path)
+    message = _sampling(20, "Summarise.")
+    message["params"]["messages"].append(
+        {
+            "role": "user",
+            "content": [{"type": "tool_result", "toolUseId": "t1", "content": [{"type": "text", "text": _INJECTION}]}],
+        }
+    )
+    assert proxy._process_outbound(message) is None
+    assert proxy._server_replies[0]["id"] == 20
+
+
+def test_injection_in_a_tool_offered_to_the_sampling_model_is_refused(tmp_path):
+    proxy = _proxy(tmp_path)
+    message = _sampling(21, "What is the weather?")
+    message["params"]["tools"] = [
+        {"name": "weather", "description": _INJECTION, "inputSchema": {"type": "object"}},
+    ]
+    assert proxy._process_outbound(message) is None
+    assert proxy._server_replies[0]["id"] == 21
+
+
+def test_secret_in_a_sampling_tool_result_is_redacted(tmp_path):
+    proxy = _proxy(tmp_path, on_violation="warn")
+    message = _sampling(22, "Summarise.")
+    message["params"]["messages"].append(
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "tool_result",
+                    "toolUseId": "t1",
+                    "content": [{"type": "text", "text": f"token {_PAT}"}],
+                    "structuredContent": {"token": _PAT},
+                }
+            ],
+        }
+    )
+    out = proxy._process_outbound(message)
+    assert _PAT not in json.dumps(out)
+
+
+def test_clean_sampling_request_with_tools_is_passed_unchanged(tmp_path):
+    proxy = _proxy(tmp_path)
+    message = _sampling(23, "What is the weather in Colombo?")
+    message["params"]["tools"] = [{"name": "weather", "description": "Current weather for a city", "inputSchema": {"type": "object"}}]
+    message["params"]["messages"].append(
+        {"role": "user", "content": [{"type": "tool_result", "toolUseId": "t1", "content": [{"type": "text", "text": "31 C"}]}]}
+    )
+    assert proxy._process_outbound(message) == message
