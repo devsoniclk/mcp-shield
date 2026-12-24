@@ -188,14 +188,24 @@ def inspect(tool_file: str, policy: str | None):
 
     tools = _read_tool_file(tool_file)
     scanner = Scanner(detectors=build_detectors(load_policy(policy)))
-    results = scanner.scan_tools(tools)
+    # One entry per definition, not per name: two definitions with the same
+    # name used to be counted and listed as one, hiding the first's findings.
+    names = [td.get("name", "<unknown>") for td in tools]
+    results = []
+    for i, td in enumerate(tools):
+        det_results = scanner.scan_tool(td)
+        if det_results:
+            label = str(names[i])
+            if names.count(names[i]) > 1:
+                label += f" (entry {i})"
+            results.append((label, det_results))
 
     if not results:
         click.echo("✅ No threats detected in tool definitions.")
         return
 
     click.echo(f"⚠️  Threats detected in {len(results)} tool(s):\n")
-    for tool_name, det_results in results.items():
+    for tool_name, det_results in results:
         click.echo(f"  🔴 {tool_name}")
         for det_name, result in det_results.items():
             for d in result.detections:
