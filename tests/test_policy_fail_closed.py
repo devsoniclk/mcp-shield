@@ -65,6 +65,29 @@ def test_misspelled_tool_key_raises(tmp_path):
         load_policy(_write(tmp_path, _tools({"rm": {"blcok": True}})))
 
 
+@pytest.mark.parametrize(
+    "body, key",
+    [
+        ({"server": {"fs": {"tools": {"rm": {"block": True}}}}}, "server"),
+        ({"servers": {"fs": {"tool": {"rm": {"block": True}}}}}, "tool"),
+        ({"defaults": {"on_violaton": "log"}}, "on_violaton"),
+        ({"detectors": {"llm_judge": {"enable": True}}}, "enable"),
+    ],
+)
+def test_misspelled_section_key_raises(tmp_path, body, key):
+    # Each of these used to load as a policy without the rule.
+    with pytest.raises(PolicyError, match=f"unknown keys: {key} "):
+        load_policy(_write(tmp_path, body))
+
+
+def test_misspelled_tools_key_is_refused_by_the_cli(tmp_path):
+    path = _write(tmp_path, {"servers": {"fs": {"tool": {"rm": {"block": True}}}}})
+    result = CliRunner().invoke(cli, ["wrap", "--policy", str(path), "--server-name", "fs", "--", "true"])
+
+    assert result.exit_code != 0
+    assert "servers.fs has unknown keys: tool" in result.output
+
+
 def test_string_flag_raises(tmp_path):
     # "false" in quotes is a string, and bool("false") is True.
     with pytest.raises(PolicyError, match="redact_secrets"):
