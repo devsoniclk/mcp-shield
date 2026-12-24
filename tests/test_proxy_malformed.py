@@ -146,13 +146,20 @@ def test_server_line_that_is_not_json_is_dropped(tmp_path, line):
     assert proxy._handle_outbound_line(line) is None
 
 
-def test_agent_message_that_fails_to_check_is_refused(tmp_path):
-    """A secret deep inside the arguments made the audit log recurse past the
-    limit, which ended the thread that reads from the agent."""
+def test_agent_message_that_fails_to_check_is_refused(tmp_path, monkeypatch):
+    """An exception while checking a message from the agent used to end the
+    thread that reads from the agent. A secret nested deep in the arguments
+    did this through the audit log's recursion."""
     proxy = _proxy(tmp_path)
-    depth = 2000
-    arguments = "[" * depth + json.dumps("ghp_" + "A" * 36) + "]" * depth
-    line = ('{"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "post", "arguments": {"body": %s}}}' % arguments).encode()
+    real = proxy._process_inbound
+
+    def failing_check(message):
+        if message.get("id") == 4:
+            raise RecursionError("maximum recursion depth exceeded")
+        return real(message)
+
+    monkeypatch.setattr(proxy, "_process_inbound", failing_check)
+    line = json.dumps({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "post"}}).encode()
 
     to_server, to_agent = proxy._handle_inbound_line(line)
 
@@ -164,3 +171,17 @@ def test_agent_message_that_fails_to_check_is_refused(tmp_path):
     to_server, to_agent = proxy._handle_inbound_line(clean)
     assert to_server["id"] == 5
     assert to_agent is None
+
+
+def test_deeply_nested_secret_does_not_stop_the_proxy(tmp_path):
+    """Whether the parser or the check gives up on very deep nesting depends
+    on the Python version; either way the message is refused, not forwarded."""
+    proxy = _proxy(tmp_path)
+    depth = 2000
+    arguments = "[" * depth + json.dumps("ghp_" + "A" * 36) + "]" * depth
+    line = ('{"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "post", "arguments": {"body": %s}}}' % arguments).encode()
+
+    to_server, to_agent = proxy._handle_inbound_line(line)
+
+    assert to_server is None
+    assert to_agent["error"]["code"] in (-32700, -32603)
