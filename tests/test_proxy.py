@@ -113,7 +113,7 @@ def test_non_tool_messages_pass_through(tmp_path):
     proxy = _proxy(tmp_path)
     msg = {"jsonrpc": "2.0", "id": 7, "method": "tools/list"}
     assert proxy._process_inbound(msg) == (msg, None)
-    error = {"jsonrpc": "2.0", "id": 99, "error": {"code": -1, "message": "x"}}
+    error = {"jsonrpc": "2.0", "id": 7, "error": {"code": -1, "message": "x"}}
     assert proxy._process_outbound(error) == error
 
 

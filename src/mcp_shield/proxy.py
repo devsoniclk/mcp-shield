@@ -207,6 +207,17 @@ class MCPProxy:
         # Tools whose definition was flagged while blocking. They are left out
         # of tools/list and calls to them are refused.
         self._withheld_tools: set[str] = set()
+        # Ids of every request forwarded to the server that has not been
+        # answered yet. A response to any other id answers nothing the agent
+        # is waiting for, and is dropped.
+        self._open_requests: set[Any] = set()
+
+    def _forward(self, message: dict) -> tuple[dict, None]:
+        """Pass a message from the agent on to the server, noting its id."""
+        msg_id = message.get("id")
+        if "method" in message and msg_id is not None and _valid_id(msg_id):
+            self._open_requests.add(msg_id)
+        return message, None
 
     def _scan_tool_definitions(self, tools: Any) -> list[dict]:
         """Scan and cache tool definitions, log findings.
@@ -403,10 +414,12 @@ class MCPProxy:
                     "arguments": params if isinstance(params, dict) else {},
                     "detections": [],
                 }
-            return message, None
+            return self._forward(message)
 
-        if not isinstance(message, dict) or message.get("method") != "tools/call":
+        if not isinstance(message, dict):
             return message, None
+        if message.get("method") != "tools/call":
+            return self._forward(message)
 
         # A malformed call is refused, not forwarded: the checks below cannot
         # read it, and an exception here would end the thread that reads from
@@ -455,16 +468,26 @@ class MCPProxy:
                 "arguments": arguments,
                 "detections": detections,
             }
-        return message, None
+        return self._forward(message)
 
     def _process_outbound(self, message: Any) -> Any:
         """Process a message from the server (outbound to agent). Inspect responses."""
         if isinstance(message, list):
-            return [self._process_outbound(item) for item in message]
+            out = [self._process_outbound(item) for item in message]
+            out = [item for item in out if item is not None]
+            return out or None
         if not isinstance(message, dict):
             return message
 
         msg_id = message.get("id")
+        if "method" not in message and msg_id is not None and _valid_id(msg_id):
+            # A response. One whose id no forwarded request is waiting on, such
+            # as a second answer to a call that was already answered and
+            # scanned, would reach the agent without a scan.
+            if msg_id not in self._open_requests:
+                print(f"[mcp-shield] dropped a response from the server to id {msg_id!r}: no request is waiting for it", file=sys.stderr)
+                return None
+            self._open_requests.discard(msg_id)
         # `is not None`: 0 is a valid JSON-RPC id, and a falsy check let its
         # response through unscanned. _valid_id first, because a list or
         # object id cannot be looked up at all.

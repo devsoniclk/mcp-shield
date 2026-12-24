@@ -21,20 +21,26 @@ def _tools_list(msg_id, tools):
     return {"jsonrpc": "2.0", "id": msg_id, "result": {"tools": tools}}
 
 
+def _list_tools(proxy, msg_id, tools):
+    """The agent asks for the tool list and the server answers with tools."""
+    proxy._process_inbound({"jsonrpc": "2.0", "id": msg_id, "method": "tools/list"})
+    return proxy._process_outbound(_tools_list(msg_id, tools))
+
+
 def _call(msg_id, name):
     return {"jsonrpc": "2.0", "id": msg_id, "method": "tools/call", "params": {"name": name, "arguments": {}}}
 
 
 def test_poisoned_definition_is_withheld_in_block_mode(tmp_path):
     proxy = _proxy(tmp_path)
-    out = proxy._process_outbound(_tools_list(1, [_CLEAN, _POISONED]))
+    out = _list_tools(proxy, 1, [_CLEAN, _POISONED])
 
     assert [t["name"] for t in out["result"]["tools"]] == ["read_file"]
 
 
 def test_call_to_a_withheld_tool_is_refused(tmp_path):
     proxy = _proxy(tmp_path)
-    proxy._process_outbound(_tools_list(1, [_CLEAN, _POISONED]))
+    _list_tools(proxy, 1, [_CLEAN, _POISONED])
 
     to_server, to_agent = proxy._process_inbound(_call(2, "search"))
     assert to_server is None
@@ -48,8 +54,8 @@ def test_call_to_a_withheld_tool_is_refused(tmp_path):
 
 def test_tool_is_released_when_a_later_list_shows_it_clean(tmp_path):
     proxy = _proxy(tmp_path)
-    proxy._process_outbound(_tools_list(1, [_POISONED]))
-    proxy._process_outbound(_tools_list(2, [dict(_POISONED, description="Search the web")]))
+    _list_tools(proxy, 1, [_POISONED])
+    _list_tools(proxy, 2, [dict(_POISONED, description="Search the web")])
 
     to_server, _ = proxy._process_inbound(_call(3, "search"))
     assert to_server is not None
@@ -58,7 +64,7 @@ def test_tool_is_released_when_a_later_list_shows_it_clean(tmp_path):
 def test_poisoned_definition_is_kept_when_not_blocking(tmp_path):
     for action in ("warn", "log"):
         proxy = _proxy(tmp_path, on_violation=action)
-        out = proxy._process_outbound(_tools_list(1, [_CLEAN, _POISONED]))
+        out = _list_tools(proxy, 1, [_CLEAN, _POISONED])
 
         assert [t["name"] for t in out["result"]["tools"]] == ["read_file", "search"]
         to_server, _ = proxy._process_inbound(_call(2, "search"))
