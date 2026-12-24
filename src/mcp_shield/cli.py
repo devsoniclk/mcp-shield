@@ -26,6 +26,29 @@ def load_policy(path):
         raise click.ClickException(str(exc)) from exc
 
 
+def build_detectors(policy):
+    """The policy's detectors, refusing an LLM judge that cannot run.
+
+    A judge call that fails flags nothing, so without the openai package or
+    an API key the judge the policy turned on would never fire, silently.
+    """
+    import importlib.util
+    import os
+
+    from .detectors.llm_judge import LLMJudgeDetector
+
+    detectors = policy.build_detectors()
+    if any(isinstance(d, LLMJudgeDetector) for d in detectors):
+        if importlib.util.find_spec("openai") is None:
+            raise click.ClickException(
+                "llm_judge is enabled in the policy, but the openai package is not installed:"
+                " pip install 'mcp-shield[llm]'"
+            )
+        if not os.environ.get("OPENAI_API_KEY"):
+            raise click.ClickException("llm_judge is enabled in the policy, but OPENAI_API_KEY is not set")
+    return detectors
+
+
 @cli.command(context_settings={"ignore_unknown_options": True, "allow_extra_args": True})
 @click.option("--policy", "-p", type=click.Path(), default=None, help="Path to YAML policy file")
 @click.option("--log-dir", type=click.Path(), default=None, help="Audit log directory")
@@ -47,7 +70,7 @@ def wrap(policy: str | None, log_dir: str | None, server_name: str, command: tup
     proxy = MCPProxy(
         server_cmd=list(command),
         policy=p,
-        detectors=p.build_detectors(),
+        detectors=build_detectors(p),
         audit_log=audit,
         server_name=server_name,
     )
@@ -78,7 +101,7 @@ def scan(policy: str | None, log_dir: str | None, server_name: str, command: tup
     proxy = MCPProxy(
         server_cmd=list(command),
         policy=p,
-        detectors=p.build_detectors(),
+        detectors=build_detectors(p),
         audit_log=audit,
         server_name=server_name,
     )
@@ -145,7 +168,7 @@ def inspect(tool_file: str, policy: str | None):
     from .scanner import Scanner
 
     tools = _read_tool_file(tool_file)
-    scanner = Scanner(detectors=load_policy(policy).build_detectors())
+    scanner = Scanner(detectors=build_detectors(load_policy(policy)))
     results = scanner.scan_tools(tools)
 
     if not results:
