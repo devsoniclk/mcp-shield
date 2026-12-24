@@ -480,7 +480,11 @@ class MCPProxy:
             return message
 
         msg_id = message.get("id")
-        if "method" not in message and msg_id is not None and _valid_id(msg_id):
+        # Only a message without a method is a response. A request from the
+        # server, such as a ping, may carry the same id as a call the agent is
+        # waiting on, and used to take that call's scan with it.
+        is_response = "method" not in message
+        if is_response and msg_id is not None and _valid_id(msg_id):
             # A response. One whose id no forwarded request is waiting on, such
             # as a second answer to a call that was already answered and
             # scanned, would reach the agent without a scan.
@@ -491,7 +495,7 @@ class MCPProxy:
         # `is not None`: 0 is a valid JSON-RPC id, and a falsy check let its
         # response through unscanned. _valid_id first, because a list or
         # object id cannot be looked up at all.
-        if msg_id is not None and _valid_id(msg_id) and msg_id in self._pending_calls:
+        if is_response and msg_id is not None and _valid_id(msg_id) and msg_id in self._pending_calls:
             call_info = self._pending_calls.pop(msg_id)
             tool_name = call_info["tool"]
             arguments = call_info["arguments"]

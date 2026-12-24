@@ -87,3 +87,15 @@ def test_null_id_errors_and_server_requests_still_pass(tmp_path):
 def test_dropped_line_is_not_written(tmp_path):
     proxy = _proxy(tmp_path)
     assert proxy._handle_outbound_line(b'{"jsonrpc": "2.0", "id": 9, "result": {}}\n') is None
+
+
+def test_server_request_with_a_waiting_id_does_not_take_its_scan(tmp_path):
+    proxy = _proxy(tmp_path)
+    proxy._process_inbound(_call(1))
+
+    ping = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
+    assert proxy._process_outbound(ping) == ping
+    out = proxy._process_outbound(_text_result(1, _INJECTION))
+    assert "blocked" in out["error"]["message"]
+    # The ping was not logged as the call's answer.
+    assert proxy.audit.report("1h")["total_calls"] == 1
