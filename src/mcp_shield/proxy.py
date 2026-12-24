@@ -227,6 +227,17 @@ class MCPProxy:
                 self._initialize_ids.add(msg_id)
         return message, None
 
+    def _warn(self, subject: str, detections: list[dict]) -> None:
+        """With on_violation: warn, say on stderr what was flagged.
+
+        The message is still passed on, as in log mode, but the person running
+        the agent sees the warning where the client shows server output.
+        """
+        if self.policy.on_violation != "warn" or not detections:
+            return
+        found = "; ".join(dict.fromkeys(str(d.get("message", "policy violation")) for d in detections))
+        print(redact(f"[mcp-shield] warning: {subject}: {found}"), file=sys.stderr)
+
     def _check_instructions(self, message: dict) -> dict:
         """Scan the instructions in an initialize result.
 
@@ -243,6 +254,7 @@ class MCPProxy:
             if res.has_findings:
                 found = True
                 self.audit.log_schema_scan("<server instructions>", _detections_to_dicts(res))
+                self._warn("server instructions", _detections_to_dicts(res))
         if not found or self.policy.on_violation != "block":
             return message
         print("[mcp-shield] withheld the server's instructions: they were flagged", file=sys.stderr)
@@ -272,6 +284,7 @@ class MCPProxy:
                 if result.has_findings:
                     found = True
                     self.audit.log_schema_scan(name, _detections_to_dicts(result))
+                    self._warn(f"definition of tool {name!r}", _detections_to_dicts(result))
             if found:
                 flagged.append(td)
             else:
@@ -477,6 +490,7 @@ class MCPProxy:
             return refuse(-32602, "Invalid params: arguments must be an object")
 
         action, detections = self._check_request(tool_name, arguments)
+        self._warn(f"call to tool {tool_name!r}", detections)
 
         if action == "block" and detections:
             self.audit.log_tool_call(
@@ -536,6 +550,7 @@ class MCPProxy:
             detections=detections,
             action=action,
         )
+        self._warn(f"{method} request from the server", detections)
         msg_id = message.get("id")
         if action == "block" and detections:
             print(f"[mcp-shield] refused a {method} request from the server: it was flagged", file=sys.stderr)
@@ -590,6 +605,8 @@ class MCPProxy:
 
             # Check call, keeping what the request check found in the arguments
             action, detections = self._check_call(tool_name, arguments, response_text)
+            # What the request check found was warned about when it was sent.
+            self._warn(f"response to {tool_name!r}", detections)
             detections = call_info.get("detections", []) + detections
             if detections and action == "allow":
                 action = self.policy.on_violation
