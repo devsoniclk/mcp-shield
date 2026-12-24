@@ -90,7 +90,7 @@ detectors:
     model: "gpt-4o-mini"
 ```
 
-Per-tool rules under `servers:` apply to the server named with `--server-name`. A blocked tool is refused before the call reaches the server, and arguments that carry a secret are stopped the same way, so nothing has run or left when the agent gets the error.
+Per-tool rules under `servers:` apply to the server named with `--server-name`; `wrap` and `scan` print a warning when the policy has tool rules but none under that name. A blocked tool is refused before the call reaches the server, and arguments that carry a secret are stopped the same way, so nothing has run or left when the agent gets the error.
 
 `on_violation` is one of `block`, `warn`, `log` or `redact`. With `warn` and `log` flagged traffic is passed on and recorded in the audit log; `warn` also prints a line to stderr, where MCP clients show a server's log output. `allow: false` on a tool blocks it just like `block: true`. The policy is checked when it loads: an unknown action, a misspelled rule or section name (such as `tool:` for `tools:`), a quoted `"true"` or `"false"`, an `llm_judge` model that is not a name, invalid YAML, or a `--policy` path that does not exist stops mcp-shield with an error, instead of quietly running without the rule you meant to add.
 
