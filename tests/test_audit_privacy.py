@@ -106,8 +106,11 @@ def test_llm_judge_reason_is_redacted_in_tool_calls(tmp_path):
     raw = next(tmp_path.glob("audit-*.jsonl")).read_text(encoding="utf-8")
     assert AWS_KEY not in raw
     assert GH_TOKEN not in raw
-    [entry] = [e for e in _entries(tmp_path) if e["type"] == "tool_call"]
-    assert "[REDACTED: AWS Access Key ID]" in entry["detections"][0]["message"]
+    # One entry for the flagged call and one for its flagged response.
+    entries = [e for e in _entries(tmp_path) if e["type"] == "tool_call"]
+    assert len(entries) == 2
+    for entry in entries:
+        assert "[REDACTED: AWS Access Key ID]" in entry["detections"][0]["message"]
 
 
 def test_llm_judge_reason_is_redacted_in_schema_scans(tmp_path):
