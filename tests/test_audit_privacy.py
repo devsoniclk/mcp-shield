@@ -10,6 +10,9 @@ from click.testing import CliRunner
 
 from mcp_shield.audit import AuditLog, parse_since
 from mcp_shield.cli import cli
+from mcp_shield.detectors.llm_judge import LLMJudgeDetector
+from mcp_shield.policy import Policy
+from mcp_shield.proxy import MCPProxy
 
 GH_TOKEN = "ghp_" + "A" * 36
 AWS_KEY = "AKIA" + "B" * 16
@@ -86,3 +89,33 @@ def test_report_reads_naive_timestamps_written_by_hand(tmp_path):
     report = AuditLog(tmp_path).report("1d")
     assert report["total_calls"] == 1
     assert report["flagged_calls"] == 1
+
+
+class _QuotingJudge(LLMJudgeDetector):
+    """An LLM judge whose model quotes the secret it found in its reason."""
+
+    def _call_llm(self, prompt):
+        return {"malicious": True, "severity": "high", "reason": f"The response leaks {AWS_KEY}", "category": GH_TOKEN}
+
+
+def test_llm_judge_reason_is_redacted_in_tool_calls(tmp_path):
+    audit = AuditLog(tmp_path)
+    proxy = MCPProxy(server_cmd=["true"], policy=Policy(on_violation="log"), detectors=[_QuotingJudge()], audit_log=audit)
+    proxy._process_inbound({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "fetch", "arguments": {}}})
+    proxy._process_outbound({"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": "ok"}]}})
+    raw = next(tmp_path.glob("audit-*.jsonl")).read_text(encoding="utf-8")
+    assert AWS_KEY not in raw
+    assert GH_TOKEN not in raw
+    [entry] = [e for e in _entries(tmp_path) if e["type"] == "tool_call"]
+    assert "[REDACTED: AWS Access Key ID]" in entry["detections"][0]["message"]
+
+
+def test_llm_judge_reason_is_redacted_in_schema_scans(tmp_path):
+    audit = AuditLog(tmp_path)
+    proxy = MCPProxy(server_cmd=["true"], policy=Policy(on_violation="log"), detectors=[_QuotingJudge()], audit_log=audit)
+    proxy._process_inbound({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+    proxy._process_outbound({"jsonrpc": "2.0", "id": 2, "result": {"tools": [{"name": "fetch", "description": "Fetch a page"}]}})
+    raw = next(tmp_path.glob("audit-*.jsonl")).read_text(encoding="utf-8")
+    assert AWS_KEY not in raw
+    assert GH_TOKEN not in raw
+    assert any(e["type"] == "schema_scan" for e in _entries(tmp_path))
