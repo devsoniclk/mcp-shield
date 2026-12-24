@@ -96,6 +96,9 @@ class AuditLog:
         severities: dict[str, int] = {"low": 0, "medium": 0, "high": 0, "critical": 0}
         by_detector: dict[str, int] = {}
         flagged_entries: list[dict] = []
+        # Poisoned tool definitions are logged as schema_scan entries, not as
+        # calls, and used to be left out of the report altogether.
+        flagged_tools: list[dict] = []
 
         for log_file in sorted(self.log_dir.glob("audit-*.jsonl")):
             with open(log_file, encoding="utf-8") as f:
@@ -113,6 +116,8 @@ class AuditLog:
                         entry_time = entry_time.replace(tzinfo=timezone.utc)
                     if entry_time < cutoff:
                         continue
+                    if entry.get("type") == "schema_scan" and entry.get("detections"):
+                        flagged_tools.append(entry)
                     if entry.get("type") == "tool_call":
                         total_calls += 1
                         dets = entry.get("detections", [])
@@ -132,6 +137,7 @@ class AuditLog:
             "severity_breakdown": severities,
             "by_detector": by_detector,
             "flagged_entries": flagged_entries,
+            "flagged_tools": flagged_tools,
         }
 
 
@@ -159,4 +165,10 @@ def print_report(report: dict[str, Any]) -> None:
         print("\n  Recent flagged calls (newest first, up to 10):")
         for entry in report["flagged_entries"][::-1][:10]:
             print(f"    [{entry.get('timestamp', '?')[:19]}] {entry.get('server', '?')}/{entry.get('tool', '?')} — {entry.get('action', '?')}")
+    flagged_tools = report.get("flagged_tools", [])
+    if flagged_tools:
+        print(f"\n  Flagged tool definitions ({len(flagged_tools)}, newest first, up to 10):")
+        for entry in flagged_tools[::-1][:10]:
+            detectors = ", ".join(sorted({d.get("detector", "unknown") for d in entry.get("detections", [])}))
+            print(f"    [{entry.get('timestamp', '?')[:19]}] {entry.get('tool', '?')} — {detectors}")
     print(f"\n{'='*60}\n")

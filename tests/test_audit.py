@@ -65,3 +65,23 @@ def test_log_schema_scan():
             entry = json.loads(f.readline())
         assert entry["type"] == "schema_scan"
         assert entry["tool"] == "evil_tool"
+
+
+def test_report_includes_flagged_tool_definitions(capsys):
+    """A poisoned definition seen by `wrap` or `scan` used to be missing from
+    the report, which only counted tool calls."""
+    from mcp_shield.audit import print_report
+
+    with tempfile.TemporaryDirectory() as td:
+        audit = AuditLog(td)
+        audit.log_schema_scan("evil_tool", [
+            {"detector": "prompt_injection", "severity": "critical", "message": "Instruction override"}
+        ])
+        report = audit.report("24h")
+        assert report["total_calls"] == 0
+        assert [entry["tool"] for entry in report["flagged_tools"]] == ["evil_tool"]
+
+        print_report(report)
+        out = capsys.readouterr().out
+        assert "evil_tool" in out
+        assert "prompt_injection" in out
