@@ -211,6 +211,9 @@ class MCPProxy:
         # answered yet. A response to any other id answers nothing the agent
         # is waiting for, and is dropped.
         self._open_requests: set[Any] = set()
+        # Errors the proxy sends to the server itself, in place of a server
+        # request it did not pass to the agent. run() writes them out.
+        self._server_replies: list[dict] = []
 
     def _forward(self, message: dict) -> tuple[dict, None]:
         """Pass a message from the agent on to the server, noting its id."""
@@ -470,6 +473,52 @@ class MCPProxy:
             }
         return self._forward(message)
 
+    def _check_sampling(self, message: dict) -> Any:
+        """Scan a sampling/createMessage request before the agent's model runs it.
+
+        The server writes the system prompt and the messages, and the client
+        hands them to its own model, so an injection there works like one in
+        a tool response. When blocking, the request is not passed on and the
+        server is told it was refused.
+        """
+        params = message.get("params")
+        params = params if isinstance(params, dict) else {}
+        parts: list[str] = []
+
+        def collect(text: str) -> str:
+            parts.append(text)
+            return text
+
+        def map_params(fn) -> dict:
+            new = dict(params)
+            if isinstance(new.get("systemPrompt"), str):
+                new["systemPrompt"] = fn(new["systemPrompt"])
+            if isinstance(new.get("messages"), list):
+                # Prompt messages and sampling messages have the same shape.
+                new["messages"] = _map_read_result({"result": {"messages": new["messages"]}}, fn)["result"]["messages"]
+            return new
+
+        map_params(collect)
+        method = message["method"]
+        action, detections = self._check_call(method, {}, "\n".join(parts))
+        self.audit.log_tool_call(
+            server=self.server_name or "proxied",
+            tool_name=method,
+            arguments={},
+            response_text="\n".join(parts),
+            detections=detections,
+            action=action,
+        )
+        msg_id = message.get("id")
+        if action == "block" and detections:
+            print(f"[mcp-shield] refused a {method} request from the server: it was flagged", file=sys.stderr)
+            if msg_id is not None and _valid_id(msg_id):
+                self._server_replies.append(_blocked_response(msg_id, detections, "Sampling request"))
+            return None
+        if action == "redact" or self.policy.redact_secrets:
+            message = dict(message, params=map_params(self._redact_secrets))
+        return message
+
     def _process_outbound(self, message: Any) -> Any:
         """Process a message from the server (outbound to agent). Inspect responses."""
         if isinstance(message, list):
@@ -478,6 +527,9 @@ class MCPProxy:
             return out or None
         if not isinstance(message, dict):
             return message
+
+        if message.get("method") == "sampling/createMessage":
+            return self._check_sampling(message)
 
         msg_id = message.get("id")
         # Only a message without a method is a response. A request from the
@@ -562,6 +614,12 @@ class MCPProxy:
             msg_id = message.get("id") if isinstance(message, dict) else None
             if msg_id is None or not _valid_id(msg_id):
                 return None
+            if "method" in message:
+                # A request from the server: the error goes back to the server.
+                self._server_replies.append(
+                    _invalid_request(msg_id, -32603, "Internal error: the request could not be checked and was not forwarded")
+                )
+                return None
             return _invalid_request(msg_id, -32603, "Internal error: the server's response could not be checked and was not forwarded")
 
     def run(self) -> None:
@@ -574,6 +632,15 @@ class MCPProxy:
             with agent_lock:
                 sys.stdout.buffer.write(json.dumps(payload).encode() + b"\n")
                 sys.stdout.buffer.flush()
+
+        # Both threads write to the server too: the agent's messages, and the
+        # error that answers a refused sampling request.
+        server_lock = threading.Lock()
+
+        def write_to_server(payload: Any) -> None:
+            with server_lock:
+                proc.stdin.write(json.dumps(payload).encode() + b"\n")
+                proc.stdin.flush()
 
         proc = subprocess.Popen(
             self.server_cmd,
@@ -592,8 +659,7 @@ class MCPProxy:
                     if to_agent is not None:
                         write_to_agent(to_agent)
                     if to_server is not None:
-                        proc.stdin.write(json.dumps(to_server).encode() + b"\n")
-                        proc.stdin.flush()
+                        write_to_server(to_server)
             except (BrokenPipeError, EOFError):
                 pass
             finally:
@@ -611,6 +677,13 @@ class MCPProxy:
                     out = self._handle_outbound_line(line)
                     if out is not None:
                         write_to_agent(out)
+                    while self._server_replies:
+                        reply = self._server_replies.pop(0)
+                        try:
+                            write_to_server(reply)
+                        except (BrokenPipeError, OSError, ValueError):
+                            # The agent has gone and the server's stdin is closed.
+                            pass
             except (BrokenPipeError, EOFError):
                 pass
 
