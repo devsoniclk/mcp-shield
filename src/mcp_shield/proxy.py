@@ -297,7 +297,16 @@ class MCPProxy:
             # RecursionError: nesting too deep for the parser, which would
             # otherwise end the thread that reads from the agent.
             return None, dict(_PARSE_ERROR, error=dict(_PARSE_ERROR["error"]))
-        return self._process_inbound(message)
+        try:
+            return self._process_inbound(message)
+        except Exception as exc:  # noqa: BLE001 - keep reading the agent
+            # Not forwarded, since it was not checked. An exception here used
+            # to end the thread that reads from the agent.
+            print(f"[mcp-shield] could not check a message from the agent: {exc!r}", file=sys.stderr)
+            msg_id = message.get("id") if isinstance(message, dict) else None
+            if msg_id is None or not _valid_id(msg_id):
+                return None, None
+            return None, _invalid_request(msg_id, -32603, "Internal error: the request could not be checked and was not forwarded")
 
     def _process_inbound(self, message: Any) -> tuple[Any, Any]:
         """Process a message from the agent on its way to the server.
