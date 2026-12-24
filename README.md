@@ -95,6 +95,8 @@ Per-tool rules under `servers:` apply to the server named with `--server-name`. 
 
 The injection detector uses regex + heuristics: role-override patterns, chat template markers, hidden Unicode, base64 payloads, instruction-override phrases. It's not exhaustive, but it catches the obvious stuff and most of the subtle stuff.
 
+Tool definitions are scanned whole (descriptions, parameter descriptions, enums, defaults) when the server lists them. With `on_violation: block`, a tool whose definition is flagged is left out of the `tools/list` response the agent gets, and a call to it by name is refused; in the other modes it is passed on and logged.
+
 The secrets detector looks for AWS keys, GitHub tokens, connection strings, private keys, bearer tokens. Redacts them from the proxied response by default.
 
 A response is scanned and redacted everywhere the agent can read it: text content, embedded resource text, every string in `structuredContent`, and the message and data of an error. A line from the agent that is not valid JSON is answered with a parse error and is not passed to the server, since the proxy cannot inspect it. For the same reason a line from the server that is not valid JSON is dropped rather than passed to the agent; invalid UTF-8 is decoded with replacement characters first, the way lenient clients read it, so it is scanned like any other response.

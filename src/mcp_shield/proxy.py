@@ -139,11 +139,18 @@ class MCPProxy:
         # response. Set here rather than in run() so the message handlers work
         # without a subprocess.
         self._pending_calls: dict[Any, dict] = {}
+        # Tools whose definition was flagged while blocking. They are left out
+        # of tools/list and calls to them are refused.
+        self._withheld_tools: set[str] = set()
 
-    def _scan_tool_definitions(self, tools: Any) -> None:
-        """Scan and cache tool definitions, log findings."""
+    def _scan_tool_definitions(self, tools: Any) -> list[dict]:
+        """Scan and cache tool definitions, log findings.
+
+        Returns the definitions that were flagged.
+        """
+        flagged: list[dict] = []
         if not isinstance(tools, list):
-            return
+            return flagged
         for td in tools:
             if not isinstance(td, dict):
                 continue
@@ -151,12 +158,38 @@ class MCPProxy:
             if not isinstance(name, str):
                 name = "<unknown>"
             self._tool_defs[name] = td
+            found = False
             for det in self.detectors:
                 # Scan the whole definition, as `mcp-shield inspect` does, not just
                 # the top-level description.
                 result = det.detect_schema(name, tool_text(td), td.get("inputSchema", {}))
                 if result.has_findings:
+                    found = True
                     self.audit.log_schema_scan(name, _detections_to_dicts(result))
+            if found:
+                flagged.append(td)
+            else:
+                # A later list (after list_changed) may show the tool clean.
+                self._withheld_tools.discard(name)
+        return flagged
+
+    def _withhold_tool_definitions(self, message: dict, result: dict) -> dict:
+        """Scan a tools/list result; when blocking, drop flagged definitions.
+
+        A poisoned description works as soon as the model reads it, so in
+        block mode it must not reach the agent at all, and a call to the tool
+        by name is refused.
+        """
+        flagged = self._scan_tool_definitions(result["tools"])
+        if not flagged or self.policy.on_violation != "block":
+            return message
+        for td in flagged:
+            name = td.get("name")
+            if isinstance(name, str):
+                self._withheld_tools.add(name)
+            print(f"[mcp-shield] withheld tool definition {name!r}: it was flagged", file=sys.stderr)
+        result = dict(result, tools=[td for td in result["tools"] if not any(td is f for f in flagged)])
+        return dict(message, result=result)
 
     def _check_request(self, tool_name: str, arguments: dict) -> tuple[str, list[dict]]:
         """Check a tool call *before* it reaches the server.
@@ -168,6 +201,14 @@ class MCPProxy:
         if self.policy.is_tool_blocked(self.server_name, tool_name):
             return self.policy.on_violation, [
                 {"detector": "policy", "severity": "critical", "message": f"Tool {tool_name} is blocked by policy"}
+            ]
+        if tool_name in self._withheld_tools:
+            return self.policy.on_violation, [
+                {
+                    "detector": "policy",
+                    "severity": "critical",
+                    "message": f"Tool {tool_name} was withheld because its definition was flagged",
+                }
             ]
 
         detections: list[dict] = []
@@ -372,7 +413,7 @@ class MCPProxy:
         # Scan tool definitions if this is a tools/list response
         result = message.get("result", {})
         if isinstance(result, dict) and "tools" in result:
-            self._scan_tool_definitions(result["tools"])
+            message = self._withhold_tool_definitions(message, result)
 
         return message
 
