@@ -86,6 +86,7 @@ def _server_line(message):
 )
 def test_malformed_tool_list_from_the_server_does_not_crash(tmp_path, result):
     proxy = _proxy(tmp_path)
+    proxy._handle_inbound_line(_server_line({"jsonrpc": "2.0", "id": 3, "method": "tools/list"}))
     out = proxy._handle_outbound_line(_server_line({"jsonrpc": "2.0", "id": 3, "result": result}))
     assert out["id"] == 3
 
