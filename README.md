@@ -95,7 +95,7 @@ Per-tool rules under `servers:` apply to the server named with `--server-name`. 
 
 The injection detector uses regex + heuristics: role-override patterns, chat template markers, hidden Unicode, base64 payloads, instruction-override phrases. It's not exhaustive, but it catches the obvious stuff and most of the subtle stuff.
 
-Tool definitions are scanned whole (descriptions, parameter descriptions, enums, defaults) when the server lists them. With `on_violation: block`, a tool whose definition is flagged is left out of the `tools/list` response the agent gets, and a call to it by name is refused; in the other modes it is passed on and logged.
+Tool definitions are scanned whole (descriptions, parameter descriptions, enums, defaults) when the server lists them. With `on_violation: block`, a tool whose definition is flagged is left out of the `tools/list` response the agent gets, and a call to it by name is refused; in the other modes it is passed on and logged. The `instructions` a server returns from `initialize` are scanned the same way, since clients add them to the model's context, and with `on_violation: block` flagged instructions are left out of the result.
 
 The secrets detector looks for AWS keys, GitHub tokens, connection strings, private keys, bearer tokens. Redacts them from the proxied response by default.
 
