@@ -75,7 +75,7 @@ mcp-shield is a security proxy that sits between an AI agent and MCP (Model Cont
 ## Known Limitations
 
 1. **Stdio only:** Currently only supports MCP over stdio transport. HTTP/SSE transport not yet implemented.
-2. **No content redaction of tool schemas:** Blocked tools still have their definitions visible to the agent.
+2. **No content redaction of tool schemas:** With `on_violation: block` a flagged tool definition is left out of `tools/list`, but in the other modes it reaches the agent as the server sent it, secrets included. A tool blocked by policy (`block: true` or `allow: false`) is still listed; only calls to it are refused.
 3. **Regex-based detection:** Pattern matching can have false positives (e.g., a legitimate "ignore previous search results" instruction) and false negatives (novel attack patterns).
 4. **No rate limiting:** Not yet implemented.
 5. **Approval flow:** Human-in-the-loop approval is defined in policy but the interactive flow is not yet wired up.
