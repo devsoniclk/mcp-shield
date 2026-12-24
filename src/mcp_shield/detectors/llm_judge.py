@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from typing import Any
 
 from .base import BaseDetector, Detection, DetectionResult, Severity
@@ -48,7 +49,14 @@ class LLMJudgeDetector(BaseDetector):
                 max_tokens=300,
             )
             return json.loads(resp.choices[0].message.content)
-        except Exception:
+        except Exception as exc:
+            # A failed call flags nothing, so say so: otherwise the judge is
+            # off without anyone knowing. Only the error type is printed, as
+            # API errors can quote the request.
+            print(
+                f"[mcp-shield] warning: the LLM judge call failed ({type(exc).__name__}), so nothing was judged",
+                file=sys.stderr,
+            )
             return None
 
     def detect_schema(self, tool_name: str, tool_description: str, tool_schema: dict) -> DetectionResult:
