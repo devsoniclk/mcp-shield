@@ -39,11 +39,16 @@ mcp-shield wrap --policy my-policy.yaml --server-name filesystem -- npx -y @mode
 
 # see what got flagged
 mcp-shield report --since 24h
+
+# scan saved tool definitions without running the server (exits 1 if any is flagged)
+mcp-shield inspect tools.json
 ```
 
 The agent sees a normal MCP server. The server sees a normal client. mcp-shield is in the middle, invisible.
 
 Every call is appended to `~/.mcp-shield/logs/audit-YYYY-MM-DD.jsonl` (or `--log-dir`). Secrets the detector recognises are replaced with `[REDACTED: ...]` in the logged arguments and response preview, and new log files are readable by their owner only.
+
+`inspect` reads a JSON list of tool definitions, an object with a `tools` list, a saved `tools/list` response, or a single definition.
 
 ## How it works
 

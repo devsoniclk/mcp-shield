@@ -105,6 +105,35 @@ def report(since: str, log_dir: str | None, json_output: bool):
         print_report(r)
 
 
+def _read_tool_file(tool_file: str) -> list[dict]:
+    """The tool definitions in a file, as a list.
+
+    The file may hold a list of definitions, an object with a `tools` list,
+    a saved tools/list response, or a single definition. Anything else is a
+    usage error rather than a traceback.
+    """
+    def bad(reason: str) -> click.BadParameter:
+        return click.BadParameter(reason, param_hint="TOOL_FILE")
+
+    try:
+        with open(tool_file, encoding="utf-8") as f:
+            tools = json.load(f)
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise bad(f"{tool_file} is not valid JSON: {exc}") from exc
+    if isinstance(tools, dict) and isinstance(tools.get("result"), dict) and "tools" in tools["result"]:
+        tools = tools["result"]["tools"]
+    elif isinstance(tools, dict) and "tools" in tools:
+        tools = tools["tools"]
+    elif isinstance(tools, dict) and "name" in tools:
+        tools = [tools]
+    if not isinstance(tools, list):
+        raise bad(f"{tool_file} must hold a list of tool definitions, an object with a tools list, or one definition")
+    for i, td in enumerate(tools):
+        if not isinstance(td, dict):
+            raise bad(f"entry {i} in {tool_file} is not a tool definition object")
+    return tools
+
+
 @cli.command()
 @click.argument("tool_file", type=click.Path(exists=True))
 @click.option("--policy", "-p", type=click.Path(), default=None, help="Path to YAML policy file")
@@ -115,11 +144,7 @@ def inspect(tool_file: str, policy: str | None):
     """
     from .scanner import Scanner
 
-    with open(tool_file) as f:
-        tools = json.load(f)
-    if isinstance(tools, dict) and "tools" in tools:
-        tools = tools["tools"]
-
+    tools = _read_tool_file(tool_file)
     scanner = Scanner(detectors=load_policy(policy).build_detectors())
     results = scanner.scan_tools(tools)
 
