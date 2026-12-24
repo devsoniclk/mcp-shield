@@ -47,7 +47,7 @@ mcp-shield is a security proxy that sits between an AI agent and MCP (Model Cont
 - Response embeds instructions to hide actions from the user
 - Response contains URLs for data exfiltration
 
-**Mitigation:** `InjectionDetector` also scans response text after each tool call.
+**Mitigation:** `InjectionDetector` also scans response text after each tool call, and the text returned by `resources/read` and `prompts/get`.
 
 ### 3. Silent Data Exfiltration
 

@@ -28,14 +28,19 @@ def _detections_to_dicts(result: DetectionResult) -> list[dict[str, Any]]:
     ]
 
 
-def _blocked_response(msg_id: Any, detections: list[dict[str, Any]]) -> dict[str, Any]:
-    """JSON-RPC error that stands in for a blocked tool call."""
+# Requests whose result the agent reads like a tool response, other than
+# tools/call, with the words used when one is blocked.
+_READ_METHODS = {"resources/read": "Resource read", "prompts/get": "Prompt"}
+
+
+def _blocked_response(msg_id: Any, detections: list[dict[str, Any]], what: str = "Tool call") -> dict[str, Any]:
+    """JSON-RPC error that stands in for a blocked tool call or read."""
     return {
         "jsonrpc": "2.0",
         "id": msg_id,
         "error": {
             "code": -32000,
-            "message": f"[mcp-shield] Tool call blocked: {detections[0].get('message', 'policy violation')}",
+            "message": f"[mcp-shield] {what} blocked: {detections[0].get('message', 'policy violation')}",
         },
     }
 
@@ -91,6 +96,66 @@ def _response_text(message: dict) -> str:
             parts.append(error["message"])
         if "data" in error:
             parts.extend(_string_leaves(error["data"]))
+    return "\n".join(parts)
+
+
+def _map_content_item(item: Any, fn) -> Any:
+    """Apply fn to the text of one content item and of its embedded resource."""
+    if not isinstance(item, dict):
+        return item
+    item = dict(item)
+    if isinstance(item.get("text"), str):
+        item["text"] = fn(item["text"])
+    if isinstance(item.get("resource"), dict):
+        resource = dict(item["resource"])
+        if isinstance(resource.get("text"), str):
+            resource["text"] = fn(resource["text"])
+        item["resource"] = resource
+    return item
+
+
+def _map_read_result(message: dict, fn) -> dict:
+    """Apply fn to the text a resources/read or prompts/get result gives the agent.
+
+    That is the text of every resource in `contents`, and a prompt's
+    description and the text of each of its messages. Returns the new message.
+    """
+    result = message.get("result")
+    if not isinstance(result, dict):
+        return message
+    result = dict(result)
+    if isinstance(result.get("contents"), list):
+        result["contents"] = [_map_content_item(c, fn) for c in result["contents"]]
+    if isinstance(result.get("description"), str):
+        result["description"] = fn(result["description"])
+    if isinstance(result.get("messages"), list):
+        messages = []
+        for m in result["messages"]:
+            if isinstance(m, dict) and "content" in m:
+                m = dict(m)
+                content = m["content"]
+                if isinstance(content, list):
+                    m["content"] = [_map_content_item(c, fn) for c in content]
+                else:
+                    m["content"] = _map_content_item(content, fn)
+            messages.append(m)
+        result["messages"] = messages
+    return dict(message, result=result)
+
+
+def _read_text(message: dict) -> str:
+    """The text of a resources/read or prompts/get response, for scanning."""
+    parts: list[str] = []
+
+    def collect(text: str) -> str:
+        parts.append(text)
+        return text
+
+    _map_read_result(message, collect)
+    # The error parts are read the same way as for a tool response.
+    error_text = _response_text({"error": message.get("error")})
+    if error_text:
+        parts.append(error_text)
     return "\n".join(parts)
 
 
@@ -326,6 +391,20 @@ class MCPProxy:
                     replies.append(to_agent)
             return (forward or None), (replies or None)
 
+        if isinstance(message, dict) and message.get("method") in _READ_METHODS:
+            # Resource contents and prompts reach the model just as a tool
+            # response does, so their results are scanned the same way.
+            msg_id = message.get("id")
+            if msg_id is not None and _valid_id(msg_id):
+                params = message.get("params")
+                self._pending_calls[msg_id] = {
+                    "method": message["method"],
+                    "tool": message["method"],
+                    "arguments": params if isinstance(params, dict) else {},
+                    "detections": [],
+                }
+            return message, None
+
         if not isinstance(message, dict) or message.get("method") != "tools/call":
             return message, None
 
@@ -394,7 +473,11 @@ class MCPProxy:
             tool_name = call_info["tool"]
             arguments = call_info["arguments"]
 
-            response_text = _response_text(message)
+            method = call_info.get("method", "tools/call")
+            if method in _READ_METHODS:
+                response_text = _read_text(message)
+            else:
+                response_text = _response_text(message)
 
             # Check call, keeping what the request check found in the arguments
             action, detections = self._check_call(tool_name, arguments, response_text)
@@ -414,10 +497,12 @@ class MCPProxy:
 
             if action == "block" and detections:
                 # Replace response with error
-                message = _blocked_response(msg_id, detections)
+                message = _blocked_response(msg_id, detections, _READ_METHODS.get(method, "Tool call"))
 
             if action == "redact" or self.policy.redact_secrets:
                 message = self._redact_response(message)
+                if method in _READ_METHODS:
+                    message = _map_read_result(message, self._redact_secrets)
 
         # Scan tool definitions if this is a tools/list response
         result = message.get("result", {})
