@@ -113,6 +113,16 @@ def _mapping(value: Any, where: str) -> dict:
     return value
 
 
+def _known_keys(value: dict, allowed: tuple[str, ...], where: str) -> None:
+    """Refuse a key the loader would otherwise skip, such as `tool:` for `tools:`."""
+    unknown = set(value) - set(allowed)
+    if unknown:
+        raise PolicyError(
+            f"{where} has unknown keys: {', '.join(sorted(map(str, unknown)))}"
+            f" (expected {', '.join(allowed)})"
+        )
+
+
 def load_policy(path: str | pathlib.Path | None) -> Policy:
     """Load a YAML policy file.
 
@@ -132,8 +142,10 @@ def load_policy(path: str | pathlib.Path | None) -> Policy:
         except yaml.YAMLError as exc:
             raise PolicyError(f"Policy file {path} is not valid YAML: {exc}") from exc
     raw = _mapping(raw, "the policy")
+    _known_keys(raw, ("defaults", "servers", "detectors"), "the policy")
 
     defaults = _mapping(raw.get("defaults"), "defaults")
+    _known_keys(defaults, ("on_violation", "redact_secrets"), "defaults")
     action = defaults.get("on_violation", policy.on_violation)
     if not isinstance(action, str) or action.strip().lower() not in VIOLATION_ACTIONS:
         raise PolicyError(
@@ -145,6 +157,7 @@ def load_policy(path: str | pathlib.Path | None) -> Policy:
 
     for srv_name, srv_def in _mapping(raw.get("servers"), "servers").items():
         srv_def = _mapping(srv_def, f"servers.{srv_name}")
+        _known_keys(srv_def, ("tools",), f"servers.{srv_name}")
         sp = ServerPolicy()
         for tool_name, tool_def in _mapping(srv_def.get("tools"), f"servers.{srv_name}.tools").items():
             where = f"servers.{srv_name}.tools.{tool_name}"
@@ -166,6 +179,7 @@ def load_policy(path: str | pathlib.Path | None) -> Policy:
     if "llm_judge" in det_raw:
         lj = det_raw["llm_judge"]
         if isinstance(lj, dict):
+            _known_keys(lj, ("enabled", "model"), "detectors.llm_judge")
             policy.detectors["llm_judge"] = LLMJudgeConfig(
                 enabled=_flag(lj.get("enabled", False), "detectors.llm_judge.enabled"),
                 model=lj.get("model", "gpt-4o-mini"),

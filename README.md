@@ -87,7 +87,7 @@ detectors:
 
 Per-tool rules under `servers:` apply to the server named with `--server-name`. A blocked tool is refused before the call reaches the server, and arguments that carry a secret are stopped the same way, so nothing has run or left when the agent gets the error.
 
-`on_violation` is one of `block`, `warn`, `log` or `redact`. `allow: false` on a tool blocks it just like `block: true`. The policy is checked when it loads: an unknown action, a misspelled rule, a quoted `"true"` or `"false"`, invalid YAML, or a `--policy` path that does not exist stops mcp-shield with an error, instead of quietly running without the rule you meant to add.
+`on_violation` is one of `block`, `warn`, `log` or `redact`. `allow: false` on a tool blocks it just like `block: true`. The policy is checked when it loads: an unknown action, a misspelled rule or section name (such as `tool:` for `tools:`), a quoted `"true"` or `"false"`, invalid YAML, or a `--policy` path that does not exist stops mcp-shield with an error, instead of quietly running without the rule you meant to add.
 
 `require_approval` is parsed but not enforced yet: there is no approval flow, so those calls go through. See [What's next](#whats-next).
 
