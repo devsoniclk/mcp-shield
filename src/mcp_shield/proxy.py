@@ -382,11 +382,17 @@ class MCPProxy:
         A message the proxy fails to process is not forwarded unchecked. If it
         carries an id the agent gets an error in its place, so a request is
         not left waiting.
+
+        Invalid UTF-8 is decoded with replacement characters, as lenient
+        clients such as the TypeScript SDK do, so the text the agent would act
+        on is the text that gets scanned. A line that is still not JSON is
+        dropped: it used to be passed through byte for byte without a scan.
         """
         try:
-            message = json.loads(line)
-        except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
-            return line
+            message = json.loads(line.decode("utf-8-sig", errors="replace"))
+        except (json.JSONDecodeError, RecursionError):
+            print("[mcp-shield] dropped a line from the server that is not valid JSON", file=sys.stderr)
+            return None
         try:
             return self._process_outbound(message)
         except Exception as exc:  # noqa: BLE001 - keep reading the server
@@ -438,12 +444,10 @@ class MCPProxy:
             """Read from server stdout, process, forward to agent stdout."""
             try:
                 for line in proc.stdout:
+                    if not line.strip():
+                        continue
                     out = self._handle_outbound_line(line)
-                    if isinstance(out, bytes):
-                        with agent_lock:
-                            sys.stdout.buffer.write(out)
-                            sys.stdout.buffer.flush()
-                    elif out is not None:
+                    if out is not None:
                         write_to_agent(out)
             except (BrokenPipeError, EOFError):
                 pass
