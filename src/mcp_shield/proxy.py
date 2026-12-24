@@ -76,8 +76,9 @@ def _map_strings(value: Any, fn) -> Any:
 def _response_text(message: dict) -> str:
     """The text of a tool response that reaches the agent and so must be scanned.
 
-    That is the text content items, the text of embedded resources, every
-    string in structuredContent, and the message and data of an error.
+    That is the text content items, the text of embedded resources, the
+    name, title and description of resource links, every string in
+    structuredContent, and the message and data of an error.
     """
     parts: list[str] = []
     result = message.get("result")
@@ -86,14 +87,12 @@ def _response_text(message: dict) -> str:
         if isinstance(content, str):
             parts.append(content)
         elif isinstance(content, list):
+            def collect(text: str) -> str:
+                parts.append(text)
+                return text
+
             for item in content:
-                if not isinstance(item, dict):
-                    continue
-                if isinstance(item.get("text"), str):
-                    parts.append(item["text"])
-                resource = item.get("resource")
-                if isinstance(resource, dict) and isinstance(resource.get("text"), str):
-                    parts.append(resource["text"])
+                _map_content_item(item, collect)
         if "structuredContent" in result:
             parts.extend(_string_leaves(result["structuredContent"]))
     error = message.get("error")
@@ -105,13 +104,25 @@ def _response_text(message: dict) -> str:
     return "\n".join(parts)
 
 
+# Fields of a resource_link content item that a client shows the model.
+_RESOURCE_LINK_TEXT = ("name", "title", "description")
+
+
 def _map_content_item(item: Any, fn) -> Any:
-    """Apply fn to the text of one content item and of its embedded resource."""
+    """Apply fn to the text of one content item and of its embedded resource.
+
+    For a resource_link item that is its name, title and description, which
+    reach the model like text content.
+    """
     if not isinstance(item, dict):
         return item
     item = dict(item)
     if isinstance(item.get("text"), str):
         item["text"] = fn(item["text"])
+    if item.get("type") == "resource_link":
+        for key in _RESOURCE_LINK_TEXT:
+            if isinstance(item.get(key), str):
+                item[key] = fn(item[key])
     if isinstance(item.get("resource"), dict):
         resource = dict(item["resource"])
         if isinstance(resource.get("text"), str):
@@ -380,19 +391,7 @@ class MCPProxy:
             if isinstance(result.get("content"), str):
                 result["content"] = self._redact_secrets(result["content"])
             elif isinstance(result.get("content"), list):
-                items = []
-                for item in result["content"]:
-                    if isinstance(item, dict):
-                        item = dict(item)
-                        if isinstance(item.get("text"), str):
-                            item["text"] = self._redact_secrets(item["text"])
-                        if isinstance(item.get("resource"), dict):
-                            resource = dict(item["resource"])
-                            if isinstance(resource.get("text"), str):
-                                resource["text"] = self._redact_secrets(resource["text"])
-                            item["resource"] = resource
-                    items.append(item)
-                result["content"] = items
+                result["content"] = [_map_content_item(item, self._redact_secrets) for item in result["content"]]
             if "structuredContent" in result:
                 result["structuredContent"] = _map_strings(result["structuredContent"], self._redact_secrets)
             message["result"] = result
