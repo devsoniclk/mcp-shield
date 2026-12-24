@@ -49,6 +49,23 @@ def build_detectors(policy):
     return detectors
 
 
+def warn_unmatched_server(policy, server_name: str) -> None:
+    """Say so when the policy has per-tool rules but none for this server.
+
+    Rules only apply under the name given with --server-name, so a missing
+    or misspelled name used to drop every block rule without a word.
+    """
+    if policy.servers and server_name not in policy.servers:
+        names = ", ".join(sorted(policy.servers))
+        given = (
+            f"--server-name {server_name!r} matches none of them" if server_name else "no --server-name was given"
+        )
+        click.echo(
+            f"[mcp-shield] warning: the policy has tool rules for {names}, but {given}, so no tool rule applies",
+            err=True,
+        )
+
+
 @cli.command(context_settings={"ignore_unknown_options": True, "allow_extra_args": True})
 @click.option("--policy", "-p", type=click.Path(), default=None, help="Path to YAML policy file")
 @click.option("--log-dir", type=click.Path(), default=None, help="Audit log directory")
@@ -66,6 +83,7 @@ def wrap(policy: str | None, log_dir: str | None, server_name: str, command: tup
     from .proxy import MCPProxy
 
     p = load_policy(policy)
+    warn_unmatched_server(p, server_name)
     audit = AuditLog(log_dir)
     proxy = MCPProxy(
         server_cmd=list(command),
@@ -95,6 +113,7 @@ def scan(policy: str | None, log_dir: str | None, server_name: str, command: tup
     from .policy import Policy
 
     p = load_policy(policy)
+    warn_unmatched_server(p, server_name)
     # Override to log-only mode
     p.on_violation = "log"
     audit = AuditLog(log_dir)
