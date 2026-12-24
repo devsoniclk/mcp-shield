@@ -34,13 +34,19 @@ _READ_METHODS = {"resources/read": "Resource read", "prompts/get": "Prompt"}
 
 
 def _blocked_response(msg_id: Any, detections: list[dict[str, Any]], what: str = "Tool call") -> dict[str, Any]:
-    """JSON-RPC error that stands in for a blocked tool call or read."""
+    """JSON-RPC error that stands in for a blocked tool call or read.
+
+    The reason is redacted: a finding can quote what it found, such as the
+    LLM judge's reason naming a key from the arguments, and the error goes
+    to the agent, whose model was not meant to see the secret.
+    """
+    reason = redact(str(detections[0].get("message", "policy violation")))
     return {
         "jsonrpc": "2.0",
         "id": msg_id,
         "error": {
             "code": -32000,
-            "message": f"[mcp-shield] {what} blocked: {detections[0].get('message', 'policy violation')}",
+            "message": f"[mcp-shield] {what} blocked: {reason}",
         },
     }
 
