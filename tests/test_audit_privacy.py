@@ -119,3 +119,14 @@ def test_llm_judge_reason_is_redacted_in_schema_scans(tmp_path):
     assert AWS_KEY not in raw
     assert GH_TOKEN not in raw
     assert any(e["type"] == "schema_scan" for e in _entries(tmp_path))
+
+
+@pytest.mark.parametrize("since", ["1000000d", "9999999999d", "99999999999999999999m"])
+def test_a_window_longer_than_any_date_covers_the_whole_log(tmp_path, since):
+    audit = AuditLog(tmp_path)
+    audit.log({"type": "tool_call", "tool": "old", "detections": [], "timestamp": "2001-01-01T00:00:00+00:00"})
+    audit.log_tool_call("srv", "new", {}, "ok")
+    assert audit.report(since)["total_calls"] == 2
+    result = CliRunner().invoke(cli, ["report", "--since", since, "--log-dir", str(tmp_path)])
+    assert result.exit_code == 0, result.output
+    assert "Total tool calls: 2" in result.output

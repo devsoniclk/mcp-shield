@@ -22,7 +22,11 @@ def parse_since(since: str) -> timedelta:
     match = _SINCE.fullmatch(since.strip())
     if not match:
         raise ValueError(f"--since must look like 30m, 24h or 7d, got {since!r}")
-    return timedelta(**{_UNITS[match.group(2)]: int(match.group(1))})
+    try:
+        return timedelta(**{_UNITS[match.group(2)]: int(match.group(1))})
+    except OverflowError:
+        # Longer than timedelta can hold, so longer than any log.
+        return timedelta.max
 
 
 def _redact_value(value: Any) -> Any:
@@ -87,8 +91,16 @@ class AuditLog:
         })
 
     def _parse_since(self, since: str) -> datetime:
-        """Turn '24h', '7d' or '30m' into a cutoff time."""
-        return datetime.now(timezone.utc) - parse_since(since)
+        """Turn '24h', '7d' or '30m' into a cutoff time.
+
+        A window reaching back past the earliest date Python can hold, such
+        as 1000000d, covers the whole log.
+        """
+        window = parse_since(since)  # a malformed window is still an error
+        try:
+            return datetime.now(timezone.utc) - window
+        except OverflowError:
+            return datetime.min.replace(tzinfo=timezone.utc)
 
     def report(self, since: str = "24h") -> dict[str, Any]:
         """Generate a summary report of flagged calls."""
