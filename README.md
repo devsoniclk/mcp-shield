@@ -97,7 +97,7 @@ The injection detector uses regex + heuristics: role-override patterns, chat tem
 
 The secrets detector looks for AWS keys, GitHub tokens, connection strings, private keys, bearer tokens. Redacts them from the proxied response by default.
 
-A response is scanned and redacted everywhere the agent can read it: text content, embedded resource text, every string in `structuredContent`, and the message and data of an error. A line from the agent that is not valid JSON is answered with a parse error and is not passed to the server, since the proxy cannot inspect it.
+A response is scanned and redacted everywhere the agent can read it: text content, embedded resource text, every string in `structuredContent`, and the message and data of an error. A line from the agent that is not valid JSON is answered with a parse error and is not passed to the server, since the proxy cannot inspect it. For the same reason a line from the server that is not valid JSON is dropped rather than passed to the agent; invalid UTF-8 is decoded with replacement characters first, the way lenient clients read it, so it is scanned like any other response.
 
 The LLM judge is opt-in. It sends flagged-but-uncertain payloads to a cheap model for classification. Adds latency, costs money, catches edge cases the regex misses.
 
