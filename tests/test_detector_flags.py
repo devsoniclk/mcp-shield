@@ -1,6 +1,8 @@
 """The policy's detectors section decides which detectors the proxy, scan and inspect run."""
 
 import json
+import sys
+import types
 import warnings
 
 import pytest
@@ -98,3 +100,16 @@ def test_judge_needs_an_explicit_true(monkeypatch):
     judge = LLMJudgeDetector()
     monkeypatch.setattr(judge, "_call_llm", lambda prompt: {"malicious": "false"})
     assert not judge.detect_call("t", {}, "").has_findings
+
+
+def test_judge_says_on_stderr_when_its_call_fails(monkeypatch, capsys):
+    class Failing:
+        def __init__(self, **kwargs):
+            raise RuntimeError("Incorrect API key provided: sk-secret")
+
+    monkeypatch.setitem(sys.modules, "openai", types.SimpleNamespace(OpenAI=Failing))
+    judge = LLMJudgeDetector()
+    assert not judge.detect_call("t", {}, "response").has_findings
+    err = capsys.readouterr().err
+    assert "LLM judge call failed (RuntimeError)" in err
+    assert "sk-secret" not in err
