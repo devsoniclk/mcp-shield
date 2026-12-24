@@ -131,3 +131,15 @@ def test_shipped_default_policy_loads():
     p = load_policy(root / "policies" / "default.yaml")
     assert p.is_tool_blocked("filesystem", "delete_file") is True
     assert p.is_tool_blocked("filesystem", "read_file") is False
+
+
+@pytest.mark.parametrize("model", [123, None, "", "   ", ["gpt-4o-mini"], {"name": "gpt-4o-mini"}])
+def test_llm_judge_model_must_be_a_name(tmp_path, model):
+    path = _write(tmp_path, {"detectors": {"llm_judge": {"enabled": True, "model": model}}})
+    with pytest.raises(PolicyError, match="detectors.llm_judge.model"):
+        load_policy(path)
+
+
+def test_llm_judge_model_name_is_kept(tmp_path):
+    path = _write(tmp_path, {"detectors": {"llm_judge": {"enabled": True, "model": "gpt-4o"}}})
+    assert load_policy(path).detectors["llm_judge"].model == "gpt-4o"
