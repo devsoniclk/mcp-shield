@@ -503,7 +503,10 @@ class MCPProxy:
         action, detections = self._check_request(tool_name, arguments)
         self._warn(f"call to tool {tool_name!r}", detections)
 
-        if action == "block" and detections:
+        if detections:
+            # Logged now, blocked or not. A flagged call that is forwarded used
+            # to be logged only with its response, so a server that never
+            # answered kept a call that sent it a secret out of the log.
             self.audit.log_tool_call(
                 server=self.server_name or "proxied",
                 tool_name=tool_name,
@@ -512,6 +515,8 @@ class MCPProxy:
                 detections=detections,
                 action=action,
             )
+
+        if action == "block" and detections:
             if msg_id is None:
                 # A notification gets no response, but it is still not forwarded.
                 return None, None
@@ -522,6 +527,7 @@ class MCPProxy:
                 "tool": tool_name,
                 "arguments": arguments,
                 "detections": detections,
+                "logged": bool(detections),
             }
         return self._forward(message)
 
@@ -664,19 +670,22 @@ class MCPProxy:
             action, detections = self._check_call(tool_name, arguments, response_text)
             # What the request check found was warned about when it was sent.
             self._warn(f"response to {tool_name!r}", detections)
+            response_detections = detections
             detections = call_info.get("detections", []) + detections
             if detections and action == "allow":
                 action = self.policy.on_violation
 
-            # Log
-            self.audit.log_tool_call(
-                server=self.server_name or "proxied",
-                tool_name=tool_name,
-                arguments=arguments,
-                response_text=response_text,
-                detections=detections,
-                action=action,
-            )
+            # Log. A call whose arguments were flagged was logged when it was
+            # sent, so its response is logged only for findings of its own.
+            if not call_info.get("logged") or response_detections:
+                self.audit.log_tool_call(
+                    server=self.server_name or "proxied",
+                    tool_name=tool_name,
+                    arguments=arguments,
+                    response_text=response_text,
+                    detections=response_detections if call_info.get("logged") else detections,
+                    action=action,
+                )
 
             if action == "block" and detections:
                 # Replace response with error
