@@ -73,7 +73,9 @@ class AuditLog:
             "tool": tool_name,
             "arguments": _redact_value(arguments),
             "response_preview": redact(response_text)[:500],
-            "detections": detections or [],
+            # A finding can quote what it found: the LLM judge's reason, or a
+            # decoded base64 sample.
+            "detections": _redact_value(detections or []),
             "action": action,
         })
 
@@ -81,7 +83,7 @@ class AuditLog:
         self.log({
             "type": "schema_scan",
             "tool": tool_name,
-            "detections": detections,
+            "detections": _redact_value(detections),
         })
 
     def _parse_since(self, since: str) -> datetime:
