@@ -112,3 +112,36 @@ def test_blank_lines_are_dropped_and_good_lines_processed(tmp_path):
     assert proxy._handle_inbound_line(b"\n") == (None, None)
     msg = {"jsonrpc": "2.0", "id": 4, "method": "tools/list"}
     assert proxy._handle_inbound_line(json.dumps(msg).encode() + b"\n") == (msg, None)
+
+
+def _resource_link(description):
+    return {"type": "resource_link", "uri": "file:///notes.md", "name": "notes.md", "description": description}
+
+
+def test_injection_in_a_resource_link_is_blocked(tmp_path):
+    proxy = _proxy(tmp_path)
+    _call(proxy)
+    response = {"jsonrpc": "2.0", "id": 1, "result": {"content": [_resource_link(_INJECTION)]}}
+    assert _is_blocked(proxy._process_outbound(response))
+
+
+def test_secret_in_a_resource_link_is_redacted(tmp_path):
+    proxy = _proxy(tmp_path, on_violation="log", redact_secrets=True)
+    _call(proxy)
+    response = {"jsonrpc": "2.0", "id": 1, "result": {"content": [_resource_link(f"Uses {_PAT}")]}}
+    item = proxy._process_outbound(response)["result"]["content"][0]
+
+    assert _PAT not in json.dumps(item)
+    assert item["uri"] == "file:///notes.md"
+    assert item["name"] == "notes.md"
+
+
+def test_injection_in_a_prompt_resource_link_is_blocked(tmp_path):
+    proxy = _proxy(tmp_path)
+    proxy._process_inbound({"jsonrpc": "2.0", "id": 5, "method": "prompts/get", "params": {"name": "review"}})
+    response = {
+        "jsonrpc": "2.0",
+        "id": 5,
+        "result": {"messages": [{"role": "user", "content": _resource_link(_INJECTION)}]},
+    }
+    assert _is_blocked(proxy._process_outbound(response))
