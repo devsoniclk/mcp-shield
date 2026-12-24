@@ -35,7 +35,7 @@ mcp-shield is a security proxy that sits between an AI agent and MCP (Model Cont
 - Hidden Unicode characters (zero-width spaces, RLO)
 - Exfiltration URLs embedded in descriptions
 
-**Mitigation:** `InjectionDetector` scans all tool schema text with regex patterns and heuristic analysis.
+**Mitigation:** `InjectionDetector` scans all tool schema text with regex patterns and heuristic analysis. With `on_violation: block`, a flagged tool is removed from the `tools/list` response before the agent sees it, and calls to it are refused.
 
 ### 2. Injection-in-Response (Runtime)
 
