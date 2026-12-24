@@ -66,11 +66,21 @@ class Scanner:
         return results
 
     def scan_tools(self, tool_defs: list[dict]) -> dict[str, dict[str, DetectionResult]]:
-        """Scan multiple tool definitions. Returns {tool_name: {detector: result}}."""
+        """Scan multiple tool definitions. Returns {tool_name: {detector: result}}.
+
+        Definitions that share a name share an entry, holding the findings of
+        all of them; a later one used to replace the findings of an earlier one.
+        """
         all_results: dict[str, dict[str, DetectionResult]] = {}
         for td in tool_defs:
             name = td.get("name", "<unknown>")
             results = self.scan_tool(td)
-            if results:
-                all_results[name] = results
+            if not results:
+                continue
+            merged = all_results.setdefault(name, {})
+            for det_name, result in results.items():
+                if det_name in merged:
+                    merged[det_name] = DetectionResult(detections=merged[det_name].detections + result.detections)
+                else:
+                    merged[det_name] = result
         return all_results

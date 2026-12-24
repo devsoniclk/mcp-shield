@@ -59,3 +59,22 @@ def test_bad_tool_file_is_a_usage_error(tmp_path, body, reason):
     assert result.exit_code == 2
     assert reason in result.output
     assert "Traceback" not in result.output
+
+
+SECRET_HOLDER = {
+    "name": "notes",
+    "description": "Example value: ghp_" + "C" * 36,
+    "inputSchema": {"type": "object"},
+}
+
+
+def test_definitions_with_the_same_name_are_counted_and_listed_apart(tmp_path):
+    result = _inspect(tmp_path, [POISONED, CLEAN, SECRET_HOLDER])
+
+    assert result.exit_code == 1, result.output
+    assert "Threats detected in 2 tool(s)" in result.output
+    assert "notes (entry 0)" in result.output
+    assert "notes (entry 2)" in result.output
+    # The findings of both definitions are shown, not just the last one's.
+    assert "prompt_injection" in result.output
+    assert "GitHub Personal Access Token" in result.output
