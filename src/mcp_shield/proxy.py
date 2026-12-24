@@ -140,10 +140,16 @@ class MCPProxy:
         # without a subprocess.
         self._pending_calls: dict[Any, dict] = {}
 
-    def _scan_tool_definitions(self, tools: list[dict]) -> None:
+    def _scan_tool_definitions(self, tools: Any) -> None:
         """Scan and cache tool definitions, log findings."""
+        if not isinstance(tools, list):
+            return
         for td in tools:
-            name = td.get("name", "<unknown>")
+            if not isinstance(td, dict):
+                continue
+            name = td.get("name")
+            if not isinstance(name, str):
+                name = "<unknown>"
             self._tool_defs[name] = td
             for det in self.detectors:
                 # Scan the whole definition, as `mcp-shield inspect` does, not just
@@ -331,8 +337,9 @@ class MCPProxy:
 
         msg_id = message.get("id")
         # `is not None`: 0 is a valid JSON-RPC id, and a falsy check let its
-        # response through unscanned.
-        if msg_id is not None and msg_id in self._pending_calls:
+        # response through unscanned. _valid_id first, because a list or
+        # object id cannot be looked up at all.
+        if msg_id is not None and _valid_id(msg_id) and msg_id in self._pending_calls:
             call_info = self._pending_calls.pop(msg_id)
             tool_name = call_info["tool"]
             arguments = call_info["arguments"]
@@ -368,6 +375,26 @@ class MCPProxy:
             self._scan_tool_definitions(result["tools"])
 
         return message
+
+    def _handle_outbound_line(self, line: bytes) -> Any:
+        """Turn one line from the server into what the agent gets, or None.
+
+        A message the proxy fails to process is not forwarded unchecked. If it
+        carries an id the agent gets an error in its place, so a request is
+        not left waiting.
+        """
+        try:
+            message = json.loads(line)
+        except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
+            return line
+        try:
+            return self._process_outbound(message)
+        except Exception as exc:  # noqa: BLE001 - keep reading the server
+            print(f"[mcp-shield] could not process a server message: {exc!r}", file=sys.stderr)
+            msg_id = message.get("id") if isinstance(message, dict) else None
+            if msg_id is None or not _valid_id(msg_id):
+                return None
+            return _invalid_request(msg_id, -32603, "Internal error: the server's response could not be checked and was not forwarded")
 
     def run(self) -> None:
         """Run the proxy: start the real MCP server as subprocess, forward messages."""
@@ -411,14 +438,13 @@ class MCPProxy:
             """Read from server stdout, process, forward to agent stdout."""
             try:
                 for line in proc.stdout:
-                    try:
-                        message = json.loads(line)
-                        message = self._process_outbound(message)
-                        write_to_agent(message)
-                    except json.JSONDecodeError:
+                    out = self._handle_outbound_line(line)
+                    if isinstance(out, bytes):
                         with agent_lock:
-                            sys.stdout.buffer.write(line)
+                            sys.stdout.buffer.write(out)
                             sys.stdout.buffer.flush()
+                    elif out is not None:
+                        write_to_agent(out)
             except (BrokenPipeError, EOFError):
                 pass
 
