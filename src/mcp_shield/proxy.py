@@ -94,6 +94,16 @@ def _response_text(message: dict) -> str:
     return "\n".join(parts)
 
 
+def _invalid_request(msg_id: Any, code: int, message: str) -> dict[str, Any]:
+    """JSON-RPC error for a request the proxy refuses to forward unread."""
+    return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": code, "message": f"[mcp-shield] {message}"}}
+
+
+def _valid_id(msg_id: Any) -> bool:
+    """A JSON-RPC id is a string, a number or null."""
+    return msg_id is None or (isinstance(msg_id, (str, int, float)) and not isinstance(msg_id, bool))
+
+
 _PARSE_ERROR = {
     "jsonrpc": "2.0",
     "id": None,
@@ -236,7 +246,9 @@ class MCPProxy:
             return None, None
         try:
             message = json.loads(line)
-        except (json.JSONDecodeError, UnicodeDecodeError):
+        except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
+            # RecursionError: nesting too deep for the parser, which would
+            # otherwise end the thread that reads from the agent.
             return None, dict(_PARSE_ERROR, error=dict(_PARSE_ERROR["error"]))
         return self._process_inbound(message)
 
@@ -261,10 +273,30 @@ class MCPProxy:
         if not isinstance(message, dict) or message.get("method") != "tools/call":
             return message, None
 
-        params = message.get("params") or {}
-        tool_name = params.get("name", "")
-        arguments = params.get("arguments") or {}
+        # A malformed call is refused, not forwarded: the checks below cannot
+        # read it, and an exception here would end the thread that reads from
+        # the agent, stopping the proxy for every later message.
         msg_id = message.get("id")
+
+        def refuse(code: int, reason: str) -> tuple[None, Any]:
+            # A notification gets no reply, but is still not forwarded.
+            if "id" not in message:
+                return None, None
+            return None, _invalid_request(msg_id if _valid_id(msg_id) else None, code, reason)
+
+        if not _valid_id(msg_id):
+            return refuse(-32600, "Invalid request: id must be a string, number or null")
+        params = message.get("params")
+        params = {} if params is None else params
+        if not isinstance(params, dict):
+            return refuse(-32602, "Invalid params: params must be an object")
+        tool_name = params.get("name", "")
+        if not isinstance(tool_name, str):
+            return refuse(-32602, "Invalid params: name must be a string")
+        arguments = params.get("arguments")
+        arguments = {} if arguments is None else arguments
+        if not isinstance(arguments, dict):
+            return refuse(-32602, "Invalid params: arguments must be an object")
 
         action, detections = self._check_request(tool_name, arguments)
 

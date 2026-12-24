@@ -1,0 +1,71 @@
+"""Malformed messages from the agent are refused without stopping the proxy."""
+
+import json
+
+import pytest
+
+from mcp_shield.audit import AuditLog
+from mcp_shield.policy import Policy, ServerPolicy, ToolPolicy
+from mcp_shield.proxy import MCPProxy
+
+
+def _proxy(tmp_path):
+    policy = Policy()
+    policy.servers["fs"] = ServerPolicy(tools={"delete_file": ToolPolicy(block=True)})
+    return MCPProxy(server_cmd=["true"], policy=policy, audit_log=AuditLog(tmp_path), server_name="fs")
+
+
+@pytest.mark.parametrize(
+    "params, code",
+    [
+        ([1, 2], -32602),
+        ("delete_file", -32602),
+        ({"name": {"tool": "delete_file"}}, -32602),
+        ({"name": ["delete_file"]}, -32602),
+        ({"name": "read_file", "arguments": ["/etc/passwd"]}, -32602),
+        ({"name": "read_file", "arguments": "/etc/passwd"}, -32602),
+    ],
+)
+def test_malformed_params_are_refused_not_forwarded(tmp_path, params, code):
+    proxy = _proxy(tmp_path)
+    line = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}).encode()
+
+    to_server, to_agent = proxy._handle_inbound_line(line)
+
+    assert to_server is None
+    assert to_agent["id"] == 1
+    assert to_agent["error"]["code"] == code
+
+
+@pytest.mark.parametrize("msg_id", [[1], {"a": 1}, True])
+def test_invalid_id_is_refused(tmp_path, msg_id):
+    proxy = _proxy(tmp_path)
+    line = json.dumps({"jsonrpc": "2.0", "id": msg_id, "method": "tools/call", "params": {"name": "read_file"}})
+
+    to_server, to_agent = proxy._handle_inbound_line(line.encode())
+
+    assert to_server is None
+    assert to_agent["id"] is None
+    assert to_agent["error"]["code"] == -32600
+
+
+def test_malformed_notification_gets_no_reply(tmp_path):
+    proxy = _proxy(tmp_path)
+    line = json.dumps({"jsonrpc": "2.0", "method": "tools/call", "params": [1]}).encode()
+    assert proxy._handle_inbound_line(line) == (None, None)
+
+
+def test_deeply_nested_line_is_a_parse_error(tmp_path):
+    proxy = _proxy(tmp_path)
+    to_server, to_agent = proxy._handle_inbound_line(b"[" * 100_000)
+
+    assert to_server is None
+    assert to_agent["error"]["code"] == -32700
+
+
+def test_valid_calls_still_work_after_a_malformed_one(tmp_path):
+    proxy = _proxy(tmp_path)
+    proxy._handle_inbound_line(b'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":[1]}')
+
+    msg = {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "read_file"}}
+    assert proxy._handle_inbound_line(json.dumps(msg).encode()) == (msg, None)
