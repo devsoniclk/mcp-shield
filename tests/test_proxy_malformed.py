@@ -144,3 +144,23 @@ def test_server_line_that_is_not_json_is_dropped(tmp_path, line):
     proxy = _proxy(tmp_path)
     _pending_call(proxy, 7)
     assert proxy._handle_outbound_line(line) is None
+
+
+def test_agent_message_that_fails_to_check_is_refused(tmp_path):
+    """A secret deep inside the arguments made the audit log recurse past the
+    limit, which ended the thread that reads from the agent."""
+    proxy = _proxy(tmp_path)
+    depth = 2000
+    arguments = "[" * depth + json.dumps("ghp_" + "A" * 36) + "]" * depth
+    line = ('{"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "post", "arguments": {"body": %s}}}' % arguments).encode()
+
+    to_server, to_agent = proxy._handle_inbound_line(line)
+
+    assert to_server is None
+    assert to_agent["id"] == 4
+    assert to_agent["error"]["code"] == -32603
+
+    clean = json.dumps({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "read_file"}}).encode()
+    to_server, to_agent = proxy._handle_inbound_line(clean)
+    assert to_server["id"] == 5
+    assert to_agent is None
