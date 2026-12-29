@@ -121,6 +121,9 @@ class AuditLog:
                         entry = json.loads(line)
                     except json.JSONDecodeError:
                         continue
+                    # JSONL records must be objects, even when the line is valid JSON.
+                    if not isinstance(entry, dict):
+                        continue
                     ts = entry.get("timestamp", "")
                     try:
                         entry_time = datetime.fromisoformat(ts)
