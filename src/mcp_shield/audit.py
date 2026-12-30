@@ -40,6 +40,25 @@ def _redact_value(value: Any) -> Any:
     return value
 
 
+def _report_detections(value: Any) -> list[dict[str, Any]]:
+    """Keep malformed findings visible without crashing audit reports."""
+    if not value:
+        return []
+    if not isinstance(value, list):
+        return [{"severity": "unknown", "detector": "unknown"}]
+    findings = []
+    for item in value:
+        if not isinstance(item, dict):
+            findings.append({"severity": "unknown", "detector": "unknown"})
+            continue
+        finding = dict(item)
+        for key in ("severity", "detector"):
+            if key in finding and not isinstance(finding[key], str):
+                finding[key] = "unknown"
+        findings.append(finding)
+    return findings
+
+
 class AuditLog:
     """Append-only JSONL logger for every tool call."""
 
@@ -133,11 +152,13 @@ class AuditLog:
                         entry_time = entry_time.replace(tzinfo=timezone.utc)
                     if entry_time < cutoff:
                         continue
-                    if entry.get("type") == "schema_scan" and entry.get("detections"):
+                    dets = _report_detections(entry.get("detections"))
+                    if dets:
+                        entry["detections"] = dets
+                    if entry.get("type") == "schema_scan" and dets:
                         flagged_tools.append(entry)
                     if entry.get("type") == "tool_call":
                         total_calls += 1
-                        dets = entry.get("detections", [])
                         if dets:
                             flagged_calls += 1
                             flagged_entries.append(entry)
