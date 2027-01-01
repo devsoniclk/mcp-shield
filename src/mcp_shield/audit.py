@@ -52,9 +52,12 @@ def _report_detections(value: Any) -> list[dict[str, Any]]:
             findings.append({"severity": "unknown", "detector": "unknown"})
             continue
         finding = dict(item)
-        for key in ("severity", "detector"):
-            if key in finding and not isinstance(finding[key], str):
-                finding[key] = "unknown"
+        severity = finding.get("severity")
+        if not isinstance(severity, str) or severity not in ("low", "medium", "high", "critical"):
+            finding["severity"] = "unknown"
+        detector = finding.get("detector")
+        if not isinstance(detector, str) or not detector.strip():
+            finding["detector"] = "unknown"
         findings.append(finding)
     return findings
 
@@ -163,7 +166,7 @@ class AuditLog:
                             flagged_calls += 1
                             flagged_entries.append(entry)
                             for d in dets:
-                                sev = d.get("severity", "low")
+                                sev = d["severity"]
                                 severities[sev] = severities.get(sev, 0) + 1
                                 det_name = d.get("detector", "unknown")
                                 by_detector[det_name] = by_detector.get(det_name, 0) + 1

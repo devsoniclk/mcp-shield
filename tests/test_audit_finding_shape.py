@@ -47,3 +47,21 @@ class AuditFindingShapeTests(unittest.TestCase):
         self.assertEqual(report["severity_breakdown"]["unknown"], 4)
         self.assertEqual(report["by_detector"]["unknown"], 4)
         self.assertEqual(len(report["flagged_tools"]), 1)
+
+    def test_missing_and_invalid_labels_are_unknown_not_low(self):
+        ts = datetime.now(timezone.utc).isoformat()
+        rows = [
+            {"type": "tool_call", "timestamp": ts, "detections": [
+                {}, {"severity": "", "detector": " "},
+                {"severity": "unexpected", "detector": "custom"},
+                {"severity": "low", "detector": "known"},
+            ]},
+        ]
+        content = "\n".join(json.dumps(row) for row in rows)
+        with patch("pathlib.Path.mkdir"), patch("pathlib.Path.glob", return_value=["fixture.jsonl"]), patch("builtins.open", return_value=io.StringIO(content)):
+            report = AuditLog("fixture").report()
+        self.assertEqual(report["flagged_calls"], 1)
+        self.assertEqual(report["severity_breakdown"].get("unknown", 0), 3)
+        self.assertEqual(report["severity_breakdown"]["low"], 1)
+        self.assertNotIn("unexpected", report["severity_breakdown"])
+        self.assertEqual(report["by_detector"], {"unknown": 2, "custom": 1, "known": 1})
