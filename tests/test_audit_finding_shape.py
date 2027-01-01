@@ -29,3 +29,21 @@ class AuditFindingShapeTests(unittest.TestCase):
             print_report(report)
         self.assertIn("unknown", output.getvalue())
         self.assertIn("Flagged tool definitions", output.getvalue())
+
+    def test_falsy_malformed_findings_are_not_silently_ignored(self):
+        ts = datetime.now(timezone.utc).isoformat()
+        malformed = [False, 0, "", {}]
+        rows = [
+            {"type": "tool_call", "timestamp": ts, "detections": value}
+            for value in malformed + [None, []]
+        ]
+        rows.append({"type": "tool_call", "timestamp": ts})
+        rows.append({"type": "schema_scan", "timestamp": ts, "detections": {}})
+        content = "\n".join(json.dumps(row) for row in rows)
+        with patch("pathlib.Path.mkdir"), patch("pathlib.Path.glob", return_value=["fixture.jsonl"]), patch("builtins.open", return_value=io.StringIO(content)):
+            report = AuditLog("fixture").report()
+        self.assertEqual(report["total_calls"], 7)
+        self.assertEqual(report["flagged_calls"], 4)
+        self.assertEqual(report["severity_breakdown"]["unknown"], 4)
+        self.assertEqual(report["by_detector"]["unknown"], 4)
+        self.assertEqual(len(report["flagged_tools"]), 1)

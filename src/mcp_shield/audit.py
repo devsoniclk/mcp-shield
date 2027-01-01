@@ -42,7 +42,7 @@ def _redact_value(value: Any) -> Any:
 
 def _report_detections(value: Any) -> list[dict[str, Any]]:
     """Keep malformed findings visible without crashing audit reports."""
-    if not value:
+    if value is None:
         return []
     if not isinstance(value, list):
         return [{"severity": "unknown", "detector": "unknown"}]
