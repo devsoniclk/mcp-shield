@@ -156,21 +156,27 @@ def load_policy(path: str | pathlib.Path | None) -> Policy:
         policy.redact_secrets = _flag(defaults["redact_secrets"], "defaults.redact_secrets")
 
     for srv_name, srv_def in _mapping(raw.get("servers"), "servers").items():
+        if not isinstance(srv_name, str) or not srv_name.strip():
+            raise PolicyError(f"server name must be a non-empty string, got {srv_name!r}")
         srv_def = _mapping(srv_def, f"servers.{srv_name}")
         _known_keys(srv_def, ("tools",), f"servers.{srv_name}")
         sp = ServerPolicy()
         for tool_name, tool_def in _mapping(srv_def.get("tools"), f"servers.{srv_name}.tools").items():
+            # YAML can parse unquoted names as numbers or booleans. Refuse
+            # these rather than silently changing the name of a policy rule.
+            if not isinstance(tool_name, str) or not tool_name.strip():
+                raise PolicyError(f"server {srv_name}: tool name must be a non-empty string, got {tool_name!r}")
             where = f"servers.{srv_name}.tools.{tool_name}"
             tool_def = _mapping(tool_def, where)
             unknown_keys = set(tool_def) - {"allow", "block", "require_approval"}
             if unknown_keys:
                 raise PolicyError(f"{where} has unknown keys: {', '.join(sorted(map(str, unknown_keys)))}")
-            sp.tools[str(tool_name)] = ToolPolicy(
+            sp.tools[tool_name] = ToolPolicy(
                 allow=_flag(tool_def.get("allow", True), f"{where}.allow"),
                 block=_flag(tool_def.get("block", False), f"{where}.block"),
                 require_approval=_flag(tool_def.get("require_approval", False), f"{where}.require_approval"),
             )
-        policy.servers[str(srv_name)] = sp
+        policy.servers[srv_name] = sp
 
     det_raw = _mapping(raw.get("detectors"), "detectors")
     for key in ("prompt_injection", "secret_exfiltration", "pii"):

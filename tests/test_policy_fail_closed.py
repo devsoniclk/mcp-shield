@@ -143,3 +143,23 @@ def test_llm_judge_model_must_be_a_name(tmp_path, model):
 def test_llm_judge_model_name_is_kept(tmp_path):
     path = _write(tmp_path, {"detectors": {"llm_judge": {"enabled": True, "model": "gpt-4o"}}})
     assert load_policy(path).detectors["llm_judge"].model == "gpt-4o"
+
+
+@pytest.mark.parametrize(
+    "body, where",
+    [
+        ("servers:\n  123:\n    tools: {}\n", "server name"),
+        ("servers:\n  on:\n    tools: {}\n", "server name"),
+        ("servers:\n  '':\n    tools: {}\n", "server name"),
+        ("servers:\n  fs:\n    tools:\n      false: {block: true}\n", "tool name"),
+        ("servers:\n  fs:\n    tools:\n      ' ': {block: true}\n", "tool name"),
+    ],
+)
+def test_non_string_or_empty_policy_names_raise(tmp_path, body, where):
+    with pytest.raises(PolicyError, match=where):
+        load_policy(_write(tmp_path, body))
+
+
+def test_quoted_numeric_policy_names_remain_exact(tmp_path):
+    p = load_policy(_write(tmp_path, "servers:\n  '123':\n    tools:\n      '456': {block: true}\n"))
+    assert p.is_tool_blocked("123", "456")
