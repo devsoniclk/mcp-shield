@@ -21,6 +21,42 @@ class PolicyError(ValueError):
     """
 
 
+class _PolicyLoader(yaml.SafeLoader):
+    """Reject repeated explicit mapping keys before YAML merges are expanded."""
+
+    def __init__(self, stream):
+        super().__init__(stream)
+        self._checked_mappings = set()
+
+    def flatten_mapping(self, node):
+        # PyYAML recursively flattens merge sources. Check each original node
+        # once, preserving its supported merge and explicit override semantics.
+        if node not in self._checked_mappings:
+            self._checked_mappings.add(node)
+            keys = set()
+            merge_seen = False
+            for key_node, _ in node.value:
+                if key_node.tag == "tag:yaml.org,2002:merge":
+                    duplicate = merge_seen
+                    merge_seen = True
+                    key = "<<"
+                else:
+                    if key_node.tag == "tag:yaml.org,2002:value":
+                        key = key_node.value
+                    else:
+                        key = self.construct_object(key_node)
+                    try:
+                        duplicate = key in keys
+                        keys.add(key)
+                    except TypeError as exc:
+                        raise PolicyError("policy mapping keys must be hashable") from exc
+                if duplicate:
+                    raise PolicyError(
+                        f"duplicate key {key!r} at line {key_node.start_mark.line + 1}"
+                    )
+        super().flatten_mapping(node)
+
+
 @dataclass
 class ToolPolicy:
     allow: bool = True
@@ -138,7 +174,7 @@ def load_policy(path: str | pathlib.Path | None) -> Policy:
         raise PolicyError(f"Policy file not found: {path}")
     with open(path) as f:
         try:
-            raw = yaml.safe_load(f)
+            raw = yaml.load(f, Loader=_PolicyLoader)
         except yaml.YAMLError as exc:
             raise PolicyError(f"Policy file {path} is not valid YAML: {exc}") from exc
     raw = _mapping(raw, "the policy")

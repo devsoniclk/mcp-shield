@@ -163,3 +163,33 @@ def test_non_string_or_empty_policy_names_raise(tmp_path, body, where):
 def test_quoted_numeric_policy_names_remain_exact(tmp_path):
     p = load_policy(_write(tmp_path, "servers:\n  '123':\n    tools:\n      '456': {block: true}\n"))
     assert p.is_tool_blocked("123", "456")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "defaults:\n  on_violation: block\n  on_violation: log\n",
+        "servers:\n  fs: {tools: {rm: {block: true}}}\n  fs: {}\n",
+        "servers:\n  fs:\n    tools:\n      rm: {block: true}\n      rm: {allow: true}\n",
+        "servers:\n  fs:\n    tools:\n      rm: {block: true, block: false}\n",
+        "detectors:\n  prompt_injection: true\n  prompt_injection: false\n",
+    ],
+)
+def test_duplicate_yaml_keys_are_rejected(tmp_path, body):
+    with pytest.raises(PolicyError, match="duplicate key"):
+        load_policy(_write(tmp_path, body))
+
+
+def test_yaml_merge_and_explicit_override_still_work(tmp_path):
+    p = load_policy(_write(tmp_path, """
+servers:
+  fs:
+    tools:
+      rm: &blocked {block: true, allow: false}
+      read:
+        <<: *blocked
+        block: false
+        allow: true
+"""))
+    assert p.is_tool_blocked("fs", "rm")
+    assert not p.is_tool_blocked("fs", "read")
